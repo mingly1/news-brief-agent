@@ -16,13 +16,14 @@ from typing import List, Dict
 # ========== 配置区域 ==========
 # RSS源列表（按领导偏好配置，已测试可用）
 RSS_FEEDS = [
+    # 主实例
     "https://rsshub.app/finance/sina/fast",
     "https://rsshub.app/wallstreetcn/live",
     "https://rsshub.app/cls/telegraph",
-    # 备选：36氪快讯
-    "https://rsshub.app/36kr/newsflashes",
-    # 备选：IT之家快讯
-    "https://rsshub.app/ithome/quicknews",
+    # 备用实例
+    "https://rsshub.feeded.xyz/finance/sina/fast",
+    "https://rsshub.feeded.xyz/wallstreetcn/live",
+    "https://rsshub.feeded.xyz/cls/telegraph",
 ]
 
 # 领导关注的关键词（含权重）
@@ -51,32 +52,53 @@ MAX_NEWS_COUNT = 8        # 最多保留几条新闻供AI筛选
 
 # ========== 新闻抓取与过滤 ==========
 def fetch_news_from_feed(feed_url: str) -> List[Dict]:
-    """从单个RSS源抓取新闻"""
-    articles = []
-    try:
-        resp = requests.get(feed_url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-        feed = feedparser.parse(resp.content)
-        for entry in feed.entries[:30]:  # 每个源最多取30条
-            # 获取发布时间，如果没有则用当前时间
-            pub_time = entry.get("published_parsed") or entry.get("updated_parsed")
-            if not pub_time:
-                continue
-            # 只保留今天和前一天的新闻（避免抓取到过期内容）
-            pub_date = datetime(*pub_time[:6])
-            cutoff = datetime.now() - timedelta(days=1.5)
-            if pub_date < cutoff:
-                continue
-            articles.append({
-                "title": entry.get("title", ""),
-                "summary": entry.get("summary", ""),
-                "link": entry.get("link", ""),
-                "source": feed_url.split("/")[-2] if "/" in feed_url else "unknown",
-                "time": pub_date,
-                "score": 0
-            })
-    except Exception as e:
-        print(f"抓取失败 {feed_url}: {e}")
-    return articles
+    """从RSS源抓取新闻，支持多实例自动轮询"""
+    # 定义一组备用的RSSHub实例
+    backup_instances = [
+        "rsshub.app",
+        "rsshub.feeded.xyz",
+        "rsshub.rssforever.com",
+        "hub.slarker.me"
+    ]
+    
+    # 如果给定的URL是主实例，则生成一个包含所有备用实例的列表
+    if "rsshub.app" in feed_url:
+        path = feed_url.split("rsshub.app")[-1]
+        urls_to_try = [f"https://{instance}{path}" for instance in backup_instances]
+    else:
+        urls_to_try = [feed_url]
+    
+    for url in urls_to_try:
+        try:
+            resp = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            if resp.status_code == 200:
+                feed = feedparser.parse(resp.content)
+                articles = []
+                for entry in feed.entries[:30]:
+                    pub_time = entry.get("published_parsed") or entry.get("updated_parsed")
+                    if not pub_time:
+                        continue
+                    pub_date = datetime(*pub_time[:6])
+                    cutoff = datetime.now() - timedelta(days=1.5)
+                    if pub_date < cutoff:
+                        continue
+                    articles.append({
+                        "title": entry.get("title", ""),
+                        "summary": entry.get("summary", ""),
+                        "link": entry.get("link", ""),
+                        "source": url.split("/")[2],
+                        "time": pub_date,
+                        "score": 0
+                    })
+                if articles:
+                    print(f"  成功从 {url} 获取 {len(articles)} 条")
+                    return articles
+        except Exception as e:
+            print(f"  从 {url} 抓取失败: {e}")
+            continue
+    
+    print(f"  所有实例均无法获取 {feed_url}")
+    return []
 
 def calculate_score(article: Dict) -> int:
     """根据关键词计算新闻热度分数"""
@@ -103,7 +125,7 @@ def filter_news(all_articles: List[Dict]) -> List[Dict]:
         seen_titles.add(article["title"])
         article["score"] = calculate_score(article)
         # 分数低于2分的不保留
-        if article["score"] >= 2:
+        if article["score"] >= 1:
             filtered.append(article)
     # 按分数降序 + 时间降序排序
     filtered.sort(key=lambda x: (-x["score"], x["time"]), reverse=False)
