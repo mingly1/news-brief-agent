@@ -1,25 +1,52 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-每日科技新闻简报智能体
-抓取RSS → 智谱AI生成候选 → 模仿领导风格输出最终简报 → 飞书推送
+每日科技新闻简报智能体（多模型对比版）
+抓取RSS → 生成候选 → 多模型并行生成简报 → 合并对比 → 飞书推送
 """
 
 import feedparser
 import requests
 import json
 import os
+import re
 from datetime import datetime, timedelta
 from typing import List, Dict
+from difflib import SequenceMatcher
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ========== 配置区域 ==========
 RSS_FEEDS = [
+    # 快讯类
     "https://rsshub.app/finance/sina/fast",
     "https://rsshub.app/wallstreetcn/live",
     "https://rsshub.app/cls/telegraph",
     "https://rsshub.feeded.xyz/finance/sina/fast",
     "https://rsshub.feeded.xyz/wallstreetcn/live",
     "https://rsshub.feeded.xyz/cls/telegraph",
+    # 政府/政策
+    "https://www.miit.gov.cn/rss/rss.xml",
+    "https://www.miit.gov.cn/rss/zcwj.xml",
+    "http://www.caict.ac.cn/rss/rss.xml",
+    "https://www.whitehouse.gov/feed/",
+    # 巨头官方
+    "https://nvidianews.nvidia.com/rss.xml",
+    "https://blogs.nvidia.com/feed/",
+    "https://openai.com/news/rss.xml",
+    "https://ai.googleblog.com/feeds/posts/default",
+    "https://deepmind.google/blog/rss.xml",
+    "https://blogs.microsoft.com/ai/feed/",
+    "https://ai.meta.com/blog/feed/",
+    "https://damo.alibaba.com/rss",
+    "https://ai.tencent.com/feed.xml",
+    "https://www.huawei.com/cn/rss",
+    "https://www.spacex.com/rss.xml",
+    # 学术
+    "https://arxiv.org/rss/cs.AI",
+    # 专业媒体
+    "https://www.jiqizhixin.com/feed",
+    "https://www.qbitai.com/feed",
+    "https://techcrunch.com/tag/artificial-intelligence/feed/",
 ]
 
 KEYWORDS = {
@@ -33,15 +60,42 @@ KEYWORDS = {
     "战略转型": 4, "年度大会": 4, "白皮书": 4, "路线图": 3,
 }
 
+# API配置
 ZHIPU_API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 ZHIPU_API_KEY = os.environ.get("ZHIPU_API_KEY")
+DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY")
+QWEN_API_KEY = os.environ.get("QWEN_API_KEY")
 FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK")
 BRIEF_MODE = os.environ.get("BRIEF_MODE", "normal")  # normal / feature
 MAX_NEWS_COUNT = 10
 
+# 模型配置
+MODELS = {
+    "zhipu": {
+        "name": "智谱GLM-4-Flash",
+        "api_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        "api_key": ZHIPU_API_KEY,
+        "model_name": "glm-4-flash",
+        "enabled": bool(ZHIPU_API_KEY)
+    },
+    "deepseek": {
+        "name": "DeepSeek-V3",
+        "api_url": "https://api.deepseek.com/v1/chat/completions",
+        "api_key": DEEPSEEK_API_KEY,
+        "model_name": "deepseek-chat",
+        "enabled": bool(DEEPSEEK_API_KEY)
+    },
+    "qwen": {
+        "name": "通义千问",
+        "api_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+        "api_key": QWEN_API_KEY,
+        "model_name": "qwen-turbo",
+        "enabled": bool(QWEN_API_KEY)
+    }
+}
+
 # ========== 新闻抓取与过滤 ==========
 def fetch_news_from_feed(feed_url: str) -> List[Dict]:
-    """从单个RSS源抓取新闻"""
     try:
         resp = requests.get(feed_url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
         if resp.status_code != 200:
@@ -96,25 +150,8 @@ def filter_news(all_articles: List[Dict]) -> List[Dict]:
     filtered.sort(key=lambda x: (-x["score"], -x["time"].timestamp()))
     return filtered[:MAX_NEWS_COUNT]
 
-def load_selected_examples() -> str:
-    """读取领导认可的简报模板（用于模仿风格）"""
-    path = "templates/selected_examples.txt"
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
-    else:
-        # 如果没有模板，返回一个默认示例（阿里涨价那篇）
-        return """
-题目：阿里等企业上调AI算力存储token价格
-内容：3月18日，阿里云官网发布《AI算力、存储等产品调价公告》，明确将于2026年4月18日起对全球范围内的AI算力、高性能文件存储等服务价格进行调整，旨在应对“全球AI需求爆发”与“供应链成本上涨”双重压力。平头哥真武810E等算力卡相关服务价格将上涨5%-34%。调价范围涵盖云服务器、智能计算灵骏、人工智能平台PAI、云数据库、数据传输服务、大模型服务平台百炼等全栈云产品，涉及公共云/金融云/政务云/汽车合规云多种业务类型。同产品不同规格采用差异化涨幅，如核心高算力规格涨幅集中在25%-34%，通用规格普遍涨幅为5%。2026年以来，百度、腾讯、亚马逊、谷歌等国内外主流云商密集上调AI算力/存储/模型/网络等服务的价格。
-点评：
-1. 云计算行业正向“利润优先、价值优先”的高质量阶段发展。一方面，以OpenClaw为代表的AI智能体带动Token消耗量激增，底层算力需求持续扩大，为行业带来盈利机遇。如OpenClaw单次任务Token消耗量约是普通聊天机器人的成百上千倍；受Kimi K2.5模型和Kimi Claw智能体带动，今年1月底以来，Kimi仅20天收入即超过2025年全年总和。另一方面，HBM、NAND等关键存储和算力硬件供应链成本持续上涨，数据中心建设运营成本大幅攀升，叠加高阶算力基础设施迭代加速，云商边际成本随规模扩张呈逆势上升态势。
-2. Token生产效率和精细化运营能力已成AI市场竞争关键。阿里云此次涨价具有结构化特征，如核心高算力规格涨幅集中在25%-34%，通用规格普遍涨幅为5%。其本质与英伟达提出的Token价值分层理念高度契合，即高算力资源对应高价值Token场景（大模型训练、智能体推理等），低算力资源匹配基础通用Token场景（常规文本处理等）。AI相关企业必须摒弃“一刀切”的算力采购与Token服务模式，构建“算力-模型-应用”一体化、精细化运营体系，持续提升算力利用效率和Token产出效益。
-"""
-
-# ========== 生成候选新闻（10条） ==========
+# ========== 生成候选新闻 ==========
 def generate_candidates(news_list: List[Dict]) -> str:
-    """调用AI生成10条候选新闻，每条格式为：（一）【标签】题目：...\n内容：...\n点评：\n1. ...\n2. ..."""
     if not ZHIPU_API_KEY:
         return ""
     news_text = ""
@@ -132,9 +169,9 @@ def generate_candidates(news_list: List[Dict]) -> str:
 注意：
 - 分类标签可选：【重磅投资】【财报解读】【政策风向】【巨头动态】【技术突破】【生态合作】【行业趋势】
 - 如果新闻属于“普通产品发布”“国内小公司融资”“单一技术论文”，请直接输出“（X）跳过”
-- 每个观点要有因果逻辑或数据支撑，不要空泛。
-- 参考以下风格（模仿其“题目-内容-点评”结构及语言）：
+- 只输出结果，不要额外解释。
 
+参考风格：
 题目：阿里等企业上调AI算力存储token价格
 内容：3月18日，阿里云官网发布调价公告，将于2026年4月18日起对全球AI算力、存储等服务涨价5%-34%，覆盖全栈云产品。核心高算力规格涨幅25%-34%，通用规格涨5%。今年以来百度、腾讯、亚马逊、谷歌等也已密集上调。
 点评：
@@ -156,52 +193,180 @@ def generate_candidates(news_list: List[Dict]) -> str:
             print(f"生成候选失败: {resp.status_code}")
             return ""
     except Exception as e:
-        print(f"调用失败: {e}")
+        print(f"调用候选生成失败: {e}")
         return ""
 
-# ========== 模仿风格生成最终简报 ==========
-def generate_normal_briefing(candidates_text: str) -> str:
-    """普刊模式：从候选文本中精选3-5条，模仿历史风格输出最终简报"""
-    if not candidates_text.strip():
-        return "今日无符合标准的重磅事件。"
-    
-    examples = load_selected_examples()
-    
-    prompt = f"""你是资深科技主编。请严格模仿以下“历史选中简报”的风格（题目-内容-点评结构，观点有因果链和数据），从下面的候选新闻中精选最重磅的3-5条，输出最终简报。
-
-## 历史风格示例（必须模仿）
-{examples}
-
-## 今日候选新闻（AI预生成）
-{candidates_text}
-
-## 输出要求
-1. 只保留与历史风格一致的重磅事件（投资、财报、政策、巨头战略）。
-2. 每条格式完全按照示例：
-   （一）【标签】题目：...
-   内容：...
-   点评：
-   1. ...
-   2. ...
-3. 标题要包含核心主体和动作，不加多余修饰。
-4. 内容要包含时间、具体数字、涉及范围。
-5. 观点要分两点，每点有逻辑链（现象→原因→影响）。
-6. 若没有符合的，输出“今日无符合标准的重磅事件”。
-7. 只输出最终简报，不要额外解释。
+# ========== 加载领导风格模板 ==========
+def load_selected_examples() -> str:
+    path = "templates/selected_examples.txt"
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    else:
+        # 默认模板（阿里涨价）
+        return """
+题目：阿里等企业上调AI算力存储token价格
+内容：3月18日，阿里云官网发布《AI算力、存储等产品调价公告》，明确将于2026年4月18日起对全球范围内的AI算力、高性能文件存储等服务价格进行调整，旨在应对“全球AI需求爆发”与“供应链成本上涨”双重压力。平头哥真武810E等算力卡相关服务价格将上涨5%-34%。调价范围涵盖云服务器、智能计算灵骏、人工智能平台PAI、云数据库、数据传输服务、大模型服务平台百炼等全栈云产品，涉及公共云/金融云/政务云/汽车合规云多种业务类型。同产品不同规格采用差异化涨幅，如核心高算力规格涨幅集中在25%-34%，通用规格普遍涨幅为5%。2026年以来，百度、腾讯、亚马逊、谷歌等国内外主流云商密集上调AI算力/存储/模型/网络等服务的价格。
+点评：
+1. 云计算行业正向“利润优先、价值优先”的高质量阶段发展。一方面，以OpenClaw为代表的AI智能体带动Token消耗量激增，底层算力需求持续扩大，为行业带来盈利机遇。如OpenClaw单次任务Token消耗量约是普通聊天机器人的成百上千倍；受Kimi K2.5模型和Kimi Claw智能体带动，今年1月底以来，Kimi仅20天收入即超过2025年全年总和。另一方面，HBM、NAND等关键存储和算力硬件供应链成本持续上涨，数据中心建设运营成本大幅攀升，叠加高阶算力基础设施迭代加速，云商边际成本随规模扩张呈逆势上升态势。
+2. Token生产效率和精细化运营能力已成AI市场竞争关键。阿里云此次涨价具有结构化特征，如核心高算力规格涨幅集中在25%-34%，通用规格普遍涨幅为5%。其本质与英伟达提出的Token价值分层理念高度契合，即高算力资源对应高价值Token场景（大模型训练、智能体推理等），低算力资源匹配基础通用Token场景（常规文本处理等）。AI相关企业必须摒弃“一刀切”的算力采购与Token服务模式，构建“算力-模型-应用”一体化、精细化运营体系，持续提升算力利用效率和Token产出效益。
 """
-    headers = {"Authorization": f"Bearer {ZHIPU_API_KEY}", "Content-Type": "application/json"}
-    payload = {"model": "glm-4-flash", "messages": [{"role": "user", "content": prompt}], "temperature": 0.5, "max_tokens": 3000}
+
+# ========== 多模型调用 ==========
+def call_model(model_key: str, prompt: str) -> str:
+    config = MODELS.get(model_key)
+    if not config or not config["enabled"]:
+        return f"[{config['name'] if config else model_key} 未配置]"
+    headers = {"Authorization": f"Bearer {config['api_key']}", "Content-Type": "application/json"}
+    payload = {
+        "model": config["model_name"],
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.5,
+        "max_tokens": 3000
+    }
     try:
-        resp = requests.post(ZHIPU_API_URL, json=payload, headers=headers, timeout=60)
+        resp = requests.post(config["api_url"], json=payload, headers=headers, timeout=60)
         if resp.status_code == 200:
             return resp.json()["choices"][0]["message"]["content"]
         else:
-            return f"生成简报失败：{resp.status_code}"
+            return f"[{config['name']} 调用失败: {resp.status_code}]"
     except Exception as e:
-        return f"调用失败：{e}"
+        return f"[{config['name']} 异常: {e}]"
+
+def multi_model_generate(prompt: str) -> Dict[str, str]:
+    results = {}
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        future_to_model = {}
+        for key, config in MODELS.items():
+            if config["enabled"]:
+                future = executor.submit(call_model, key, prompt)
+                future_to_model[future] = config["name"]
+        for future in as_completed(future_to_model):
+            name = future_to_model[future]
+            results[name] = future.result()
+    return results
+
+# ========== 解析与合并 ==========
+def parse_briefing_entries(text: str) -> List[Dict]:
+    entries = []
+    # 按（一）、（二）或连续两个换行分割
+    blocks = re.split(r'\n\s*\n|（[一二三四五六七八九十]+）', text)
+    for block in blocks:
+        block = block.strip()
+        if not block:
+            continue
+        title_match = re.search(r'题目[：:]\s*(.+?)(?=\n|$)', block)
+        if not title_match:
+            continue
+        title = title_match.group(1).strip()
+        content_match = re.search(r'内容[：:]\s*(.+?)(?=\n点评|\n\d+\.|\n*$)', block, re.DOTALL)
+        content = content_match.group(1).strip() if content_match else ""
+        points = re.findall(r'\d+\.\s*(.+?)(?=\n\d+\.|\n*$)', block, re.DOTALL)
+        points = [p.strip() for p in points[:2]]
+        if len(points) < 2:
+            points.append("")
+        entries.append({
+            "title": title,
+            "content": content,
+            "point1": points[0],
+            "point2": points[1]
+        })
+    return entries
+
+def titles_similar(t1: str, t2: str, threshold=0.6) -> bool:
+    t1_clean = re.sub(r'[（【】）]', '', t1)
+    t2_clean = re.sub(r'[（【】）]', '', t2)
+    return SequenceMatcher(None, t1_clean, t2_clean).ratio() >= threshold
+
+def merge_multi_model_outputs(all_outputs: Dict[str, str]) -> str:
+    model_entries = {}
+    for model_name, text in all_outputs.items():
+        entries = parse_briefing_entries(text)
+        model_entries[model_name] = entries
+        print(f"  解析 {model_name}: {len(entries)} 条")
+    
+    all_items = []
+    for model, entries in model_entries.items():
+        for entry in entries:
+            all_items.append((model, entry))
+    
+    merged = []
+    for model, entry in all_items:
+        found = False
+        for m in merged:
+            if titles_similar(m["title"], entry["title"]):
+                m["models"][model] = {"point1": entry["point1"], "point2": entry["point2"]}
+                found = True
+                break
+        if not found:
+            merged.append({
+                "title": entry["title"],
+                "content": entry["content"],
+                "models": {model: {"point1": entry["point1"], "point2": entry["point2"]}}
+            })
+    
+    common = [item for item in merged if len(item["models"]) >= 2]
+    exclusive = [item for item in merged if len(item["models"]) == 1]
+    
+    output_parts = []
+    if common:
+        output_parts.append("## 一、共同关注（多个模型一致报道）\n")
+        for idx, item in enumerate(common, 1):
+            output_parts.append(f"### {idx}. 题目：{item['title']}\n")
+            output_parts.append(f"内容：{item['content']}\n")
+            output_parts.append("观点对比：\n")
+            for model, pts in item["models"].items():
+                output_parts.append(f"- **{model}**：\n")
+                output_parts.append(f"  1. {pts['point1']}\n")
+                output_parts.append(f"  2. {pts['point2']}\n")
+            output_parts.append("\n")
+    
+    if exclusive:
+        output_parts.append("## 二、差异报道（单一模型独有视角）\n")
+        by_model = {}
+        for item in exclusive:
+            model = list(item["models"].keys())[0]
+            by_model.setdefault(model, []).append(item)
+        for model, items in by_model.items():
+            output_parts.append(f"### {model} 独家报道\n")
+            for idx, item in enumerate(items, 1):
+                output_parts.append(f"**{idx}. 题目：{item['title']}**\n")
+                output_parts.append(f"内容：{item['content']}\n")
+                pts = item["models"][model]
+                output_parts.append(f"点评：\n1. {pts['point1']}\n2. {pts['point2']}\n\n")
+    
+    if not common and not exclusive:
+        output_parts.append("今日无符合标准的重磅事件。")
+    
+    return "\n".join(output_parts)
+
+# ========== 简报生成主函数 ==========
+def generate_normal_briefing(candidates_text: str) -> str:
+    if not candidates_text.strip():
+        return "今日无符合标准的重磅事件。"
+    examples = load_selected_examples()
+    prompt = f"""你是资深科技主编。请严格模仿以下“历史选中简报”的风格，从下面的候选新闻中精选最重磅的3-5条，输出最终简报。
+
+## 历史风格示例
+{examples}
+
+## 今日候选新闻
+{candidates_text}
+
+## 输出要求
+- 每条格式为：题目：...\n内容：...\n点评：\n1. ...\n2. ...
+- 标题包含核心主体和动作，不加多余修饰。
+- 内容包含时间、具体数字、涉及范围。
+- 观点分两点，每点有逻辑链。
+- 只输出结果，不要额外解释。
+"""
+    all_outputs = multi_model_generate(prompt)
+    for name, content in all_outputs.items():
+        print(f"\n===== {name} 原始输出（前300字） =====\n{content[:300]}...\n")
+    merged = merge_multi_model_outputs(all_outputs)
+    return merged
 
 def generate_feature_briefing(candidates_text: str) -> str:
-    """专刊模式：暂未完全实现，回退到普刊"""
     print("⚠️ 专刊模式暂未实现，使用普刊模式")
     return generate_normal_briefing(candidates_text)
 
@@ -225,34 +390,24 @@ def send_to_feishu(content: str) -> bool:
 # ========== 主流程 ==========
 def main():
     print(f"[{datetime.now()}] 开始生成简报，模式：{BRIEF_MODE}")
-    
-    # 1. 抓取新闻
     all_news = []
     for url in RSS_FEEDS:
         all_news.extend(fetch_news_from_feed(url))
-    
-    # 2. 过滤
     filtered = filter_news(all_news)
     print(f"过滤后保留 {len(filtered)} 条")
     
     if not filtered:
         final_brief = "今日无符合标准的重磅事件。"
     else:
-        # 3. 生成候选（10条左右）
         candidates = generate_candidates(filtered)
         print("候选生成完成，长度:", len(candidates))
-        
-        # 4. 根据模式生成最终简报
         if BRIEF_MODE == "feature":
             final_brief = generate_feature_briefing(candidates)
         else:
             final_brief = generate_normal_briefing(candidates)
     
-    # 5. 组装最终消息
     today_str = datetime.now().strftime("%Y年%m月%d日")
     output = f"简报\n📰 科技新闻简报 · {today_str}\n━━━━━━━━━━━━━━━━━━━━\n\n{final_brief}\n━━━━━━━━━━━━━━━━━━━━\n生成时间：{datetime.now().strftime('%H:%M:%S')}\n🤖 智能体自动生成"
-    
-    # 6. 推送飞书
     send_to_feishu(output)
     print("简报生成完成")
 
