@@ -131,55 +131,156 @@ def filter_news(all_articles: List[Dict]) -> List[Dict]:
     filtered.sort(key=lambda x: (-x["score"], x["time"]), reverse=False)
     return filtered[:MAX_NEWS_COUNT]
 
-# ========== 调用智谱AI生成简报 ==========
-def generate_briefing(news_list: List[Dict]) -> str:
-    """调用智谱AI的免费模型生成简报"""
+def generate_candidates(news_list: List[Dict]) -> List[Dict]:
+    """
+    调用AI，为每条新闻生成结构化候选内容
+    返回格式: [{"title": "...", "summary": "...", "points": ["观点1", "观点2"]}]
+    """
     if not ZHIPU_API_KEY:
-        return "❌ 错误：未找到智谱AI的API密钥 (ZHIPU_API_KEY)，请检查GitHub Secrets配置。"
-
+        return []
+    
     # 构建新闻文本
     news_text = ""
     for i, news in enumerate(news_list, 1):
-        news_text += f"{i}. 【{news['source']}】{news['title']}\n"
-        if news["summary"]:
-            news_text += f"   摘要：{news['summary'][:200]}...\n"
-        news_text += f"   链接：{news['link']}\n\n"
+        news_text += f"{i}. 标题：{news['title']}\n   摘要：{news['summary'][:200]}\n   链接：{news['link']}\n\n"
+    
+    prompt = f"""你是科技产业分析师。请为以下每条新闻生成一个候选简报条目，格式严格如下：
 
-    # 构建prompt
-    prompt = f"""你是科技产业信息简报助手。根据以下今日候选新闻列表（已按重要性初步排序），生成一份符合领导阅读习惯的简报。
+（一）【分类标签】新闻标题
+提要：一句话概括新闻核心事实（30字以内）。
+为什么重要：
+1. 第一个观点（60字以内，侧重行业影响、竞争格局、技术路线等）
+2. 第二个观点（60字以内，侧重资本、政策、商业模式等）
 
-## 领导习惯
-1. 只保留真正重磅的事件：突发投资/并购 > 财报超预期 > 重磅政策 > 头部公司重大产品发布
-2. 普通产品迭代、国内小公司融资、纯粹技术论文一律删除
-3. 每条简报格式：【标题】一句话事件描述。为什么重要：[1-2句影响分析]
-4. 标题要包含数字或对比词，如"超预期""历史性""上调""下跌"
-5. 如果候选新闻中没有足够重磅的内容，请直接输出："今日无符合标准的重磅事件"
+注意：
+- 分类标签可以是：【重磅投资】【财报解读】【政策风向】【巨头动态】【技术突破】等，根据内容选择。
+- 如果新闻太次要或不值得写，直接输出“（X）跳过”。
+- 只输出结果，不要额外解释。
 
-## 候选新闻列表
+新闻列表：
 {news_text}
-
-请输出最终简报："""
-
+"""
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {ZHIPU_API_KEY}"
     }
     payload = {
-        "model": "glm-4-flash",  # 指定免费模型
+        "model": "glm-4-flash",
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.5,
-        "max_tokens": 2000
+        "max_tokens": 3000
     }
-
     try:
-        resp = requests.post(ZHIPU_API_URL, headers=headers, json=payload, timeout=30)
+        resp = requests.post(ZHIPU_API_URL, headers=headers, json=payload, timeout=45)
+        if resp.status_code == 200:
+            result = resp.json()
+            content = result["choices"][0]["message"]["content"]
+            # 解析内容为结构化列表（简单按行分割，实际可以更严谨）
+            candidates = parse_candidates(content)
+            return candidates
+        else:
+            print(f"生成候选失败: {resp.status_code}")
+            return []
+    except Exception as e:
+        print(f"调用失败: {e}")
+        return []
+
+def parse_candidates(raw_text: str) -> List[Dict]:
+    """解析AI返回的候选文本为结构化数据"""
+    candidates = []
+    # 按行分割，简单提取（可根据需要改进）
+    lines = raw_text.strip().split('\n')
+    current = {}
+    for line in lines:
+        if line.startswith('（') and '）' in line and '【' in line:
+            if current:
+                candidates.append(current)
+            # 解析标题行，例如 "（一）【重磅投资】总投资50亿元..."
+            idx = line.find('】')
+            if idx != -1:
+                title = line[idx+1:].strip()
+                tag = line[line.find('【')+1:line.find('】')]
+            else:
+                title = line
+                tag = "其他"
+            current = {"tag": tag, "title": title, "summary": "", "points": []}
+        elif line.startswith('提要：'):
+            current["summary"] = line.replace('提要：', '').strip()
+        elif line.startswith('1.') or line.startswith('2.'):
+            current["points"].append(line.strip())
+    if current:
+        candidates.append(current)
+    return candidates
+
+
+def load_leader_templates() -> str:
+    """读取领导认可的10篇简报模板"""
+    template_path = "templates/leader_favorites.txt"
+    if os.path.exists(template_path):
+        with open(template_path, "r", encoding="utf-8") as f:
+            return f.read()
+    else:
+        return "暂无历史模板，请按通用风格输出。"
+
+
+
+# ========== 调用智谱AI生成简报 ==========
+def generate_final_briefing(candidates: List[Dict]) -> str:
+    """使用历史模板风格，从候选列表中精选并生成最终简报"""
+    if not candidates:
+        return "今日无符合标准的重磅事件。"
+    
+    templates = load_leader_templates()
+    
+    # 构建候选文本
+    candidates_text = ""
+    for i, c in enumerate(candidates, 1):
+        candidates_text += f"候选{i}：\n"
+        candidates_text += f"标题：{c.get('title', '')}\n"
+        candidates_text += f"提要：{c.get('summary', '')}\n"
+        candidates_text += f"观点：{'; '.join(c.get('points', []))}\n\n"
+    
+    prompt = f"""你是资深科技产业主编。请严格模仿以下“领导认可的简报风格”，从候选新闻中精选出最重磅的3-5条（不超过5条），按照相同的风格和结构重新组织，输出最终简报。
+
+## 领导认可的历史简报风格（请模仿其语气、用词、观点深度）
+{templates}
+
+## 今日候选新闻（由AI预生成）
+{candidates_text}
+
+## 输出要求
+1. 只保留真正重磅的事件（投资、财报、政策、巨头重大产品）。
+2. 每条格式：
+   （一）【标签】标题
+   提要：...
+   为什么重要：
+   1. ...
+   2. ...
+3. 标题要包含数字或对比词。
+4. 如果候选中没有重磅事件，输出“今日无符合标准的重磅事件”。
+5. 最后不需要额外总结。
+
+请直接输出最终简报：
+"""
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {ZHIPU_API_KEY}"
+    }
+    payload = {
+        "model": "glm-4-flash",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.5,
+        "max_tokens": 2500
+    }
+    try:
+        resp = requests.post(ZHIPU_API_URL, headers=headers, json=payload, timeout=45)
         if resp.status_code == 200:
             result = resp.json()
             return result["choices"][0]["message"]["content"]
         else:
-            return f"智谱AI API调用失败：{resp.status_code}\n{resp.text}"
+            return f"生成简报失败：{resp.status_code}"
     except Exception as e:
-        return f"调用智谱AI失败：{e}"
+        return f"调用失败：{e}"
 
 # ========== 推送消息 ==========
 def send_to_feishu(content: str) -> bool:
@@ -206,44 +307,36 @@ def send_to_feishu(content: str) -> bool:
 # ========== 主流程 ==========
 def main():
     print(f"[{datetime.now()}] 开始生成简报...")
-
-    # 检查必要的环境变量是否已配置
-    if not ZHIPU_API_KEY:
-        print("❌ 错误：未设置ZHIPU_API_KEY环境变量")
-        return
-    if not FEISHU_WEBHOOK:
-        print("⚠️ 警告：未设置FEISHU_WEBHOOK，将只打印简报内容不推送")
-
-    # 1. 抓取所有源
+    
+    # 1. 抓取新闻
     all_news = []
     for feed_url in RSS_FEEDS:
-        print(f"  抓取: {feed_url}")
         articles = fetch_news_from_feed(feed_url)
         all_news.extend(articles)
-        print(f"      获取 {len(articles)} 条")
-
+    
     # 2. 过滤排序
     filtered_news = filter_news(all_news)
-    print(f"  过滤后保留 {len(filtered_news)} 条")
-
+    print(f"过滤后保留 {len(filtered_news)} 条")
+    
     if not filtered_news:
-        output = "【今日新闻简报】\n\n今日无符合标准的重磅事件。"
+        final_output = "今日无符合标准的重磅事件。"
     else:
-        # 3. 调用AI生成简报
-        output = generate_briefing(filtered_news)
-
-    # 4. 添加头部信息
+        # 3. 生成10条候选
+        candidates = generate_candidates(filtered_news)
+        print(f"生成了 {len(candidates)} 条候选")
+        
+        # 4. 模仿模板生成最终简报
+        final_output = generate_final_briefing(candidates)
+    
+    # 5. 添加头部和尾部
     today_str = datetime.now().strftime("%Y年%m月%d日")
-    output = f"简报\n📰 科技新闻简报 · {today_str}\n━━━━━━━━━━━━━━━━━━━━\n\n{output}\n━━━━━━━━━━━━━━━━━━━━\n生成时间：{datetime.now().strftime('%H:%M:%S')}\n🤖 智能体自动生成"
-
-    # 5. 推送到飞书
+    output = f"简报\n📰 科技新闻简报 · {today_str}\n━━━━━━━━━━━━━━━━━━━━\n\n{final_output}\n━━━━━━━━━━━━━━━━━━━━\n生成时间：{datetime.now().strftime('%H:%M:%S')}\n🤖 智能体自动生成"
+    
+    # 6. 推送飞书
     if FEISHU_WEBHOOK:
-        if send_to_feishu(output):
-            print("✅ 已推送到飞书")
-        else:
-            print("❌ 飞书推送失败")
-
-    print(f"[{datetime.now()}] 简报生成完成")
+        send_to_feishu(output)
+    
+    print("简报生成完成")
 
 if __name__ == "__main__":
     main()
