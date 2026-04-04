@@ -16,9 +16,13 @@ from typing import List, Dict
 # ========== 配置区域 ==========
 # RSS源列表（按领导偏好配置，已测试可用）
 RSS_FEEDS = [
-    "https://rsshub.app/finance/sina/fast",          # 新浪财经快讯
-    "https://rsshub.app/wallstreetcn/live",          # 华尔街见闻快讯
-    "https://rsshub.app/cls/telegraph",              # 财联社电报
+    "https://rsshub.app/finance/sina/fast",
+    "https://rsshub.app/wallstreetcn/live",
+    "https://rsshub.app/cls/telegraph",
+    # 备选：36氪快讯
+    "https://rsshub.app/36kr/newsflashes",
+    # 备选：IT之家快讯
+    "https://rsshub.app/ithome/quicknews",
 ]
 
 # 领导关注的关键词（含权重）
@@ -208,7 +212,7 @@ def main():
 
     # 4. 添加头部信息
     today_str = datetime.now().strftime("%Y年%m月%d日")
-    output = f"📰 科技新闻简报 · {today_str}\n━━━━━━━━━━━━━━━━━━━━\n\n{output}\n━━━━━━━━━━━━━━━━━━━━\n生成时间：{datetime.now().strftime('%H:%M:%S')}\n🤖 智能体自动生成"
+    output = f"简报\n📰 科技新闻简报 · {today_str}\n━━━━━━━━━━━━━━━━━━━━\n\n{output}\n━━━━━━━━━━━━━━━━━━━━\n生成时间：{datetime.now().strftime('%H:%M:%S')}\n🤖 智能体自动生成"
 
     # 5. 推送到飞书
     if FEISHU_WEBHOOK:
