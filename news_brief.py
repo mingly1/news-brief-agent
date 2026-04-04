@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 每日科技新闻简报智能体（多模型对比版）
-抓取RSS → 生成候选 → 多模型并行生成简报 → 合并对比 → 飞书推送
+修复 RSS 源失效和解析问题
 """
 
 import feedparser
@@ -17,19 +17,22 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ========== 配置区域 ==========
 RSS_FEEDS = [
-    # 快讯类
-    "https://rsshub.app/finance/sina/fast",
-    "https://rsshub.app/wallstreetcn/live",
-    "https://rsshub.app/cls/telegraph",
-    "https://rsshub.feeded.xyz/finance/sina/fast",
-    "https://rsshub.feeded.xyz/wallstreetcn/live",
-    "https://rsshub.feeded.xyz/cls/telegraph",
+    # 快讯类 - 使用更稳定的实例
+    "https://rsshub.rssforever.com/finance/sina/fast",
+    "https://rsshub.rssforever.com/wallstreetcn/live",
+    "https://rsshub.rssforever.com/cls/telegraph",
+    "https://hub.slarker.me/finance/sina/fast",
+    "https://hub.slarker.me/wallstreetcn/live",
+    "https://hub.slarker.me/cls/telegraph",
+    # 备用官方源
+    "https://www.qbitai.com/feed",          # 量子位（已验证可用）
+    "https://www.jiqizhixin.com/feed",      # 机器之心
     # 政府/政策
     "https://www.miit.gov.cn/rss/rss.xml",
     "https://www.miit.gov.cn/rss/zcwj.xml",
     "http://www.caict.ac.cn/rss/rss.xml",
     "https://www.whitehouse.gov/feed/",
-    # 巨头官方
+    # 巨头官方（部分可能需要代理，但 GitHub Actions 服务器在美国，可以访问）
     "https://nvidianews.nvidia.com/rss.xml",
     "https://blogs.nvidia.com/feed/",
     "https://openai.com/news/rss.xml",
@@ -43,9 +46,7 @@ RSS_FEEDS = [
     "https://www.spacex.com/rss.xml",
     # 学术
     "https://arxiv.org/rss/cs.AI",
-    # 专业媒体
-    "https://www.jiqizhixin.com/feed",
-    "https://www.qbitai.com/feed",
+    # 海外媒体
     "https://techcrunch.com/tag/artificial-intelligence/feed/",
 ]
 
@@ -66,8 +67,8 @@ ZHIPU_API_KEY = os.environ.get("ZHIPU_API_KEY")
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY")
 QWEN_API_KEY = os.environ.get("QWEN_API_KEY")
 FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK")
-BRIEF_MODE = os.environ.get("BRIEF_MODE", "normal")  # normal / feature
-MAX_NEWS_COUNT = 10
+BRIEF_MODE = os.environ.get("BRIEF_MODE", "normal")
+MAX_NEWS_COUNT = 15   # 增加候选数量，避免过滤后太少
 
 # 模型配置
 MODELS = {
@@ -145,7 +146,8 @@ def filter_news(all_articles: List[Dict]) -> List[Dict]:
             continue
         seen.add(a["title"])
         a["score"] = calculate_score(a)
-        if a["score"] >= 2:
+        print(f"  新闻：「{a['title'][:40]}...」 分数：{a['score']}")  # 调试
+        if a["score"] >= 1:   # 降低阈值，确保有新闻进入
             filtered.append(a)
     filtered.sort(key=lambda x: (-x["score"], -x["time"].timestamp()))
     return filtered[:MAX_NEWS_COUNT]
@@ -158,37 +160,39 @@ def generate_candidates(news_list: List[Dict]) -> str:
     for i, news in enumerate(news_list, 1):
         news_text += f"{i}. 标题：{news['title']}\n   摘要：{news['summary'][:300]}\n   链接：{news['link']}\n\n"
     
-    prompt = f"""你是科技产业分析师。请为以下每条新闻生成一个候选简报条目，格式严格如下：
+    prompt = f"""你是科技产业分析师。请为以下每条新闻生成一个候选简报条目，**必须严格按照下面的格式**，不要添加任何Markdown标记或额外说明。
 
-（一）【分类标签】题目：新闻标题（标题需简洁、包含关键信息）
-内容：用2-3句话概括新闻核心事实，包含时间、主体、动作、具体数字（如有）、涉及范围。
+每条新闻的格式如下（注意：题目、内容、点评之间换行，点评的两个观点用1.和2.）：
+
+（一）【分类标签】题目：新闻标题
+内容：用2-3句话概括新闻核心事实，包含时间、主体、动作、具体数字、涉及范围。
 点评：
 1. 第一个观点：侧重行业趋势、竞争格局、供需变化、技术影响（60-80字）
 2. 第二个观点：侧重企业战略、资本动向、政策影响、商业模式（60-80字）
 
-注意：
-- 分类标签可选：【重磅投资】【财报解读】【政策风向】【巨头动态】【技术突破】【生态合作】【行业趋势】
-- 如果新闻属于“普通产品发布”“国内小公司融资”“单一技术论文”，请直接输出“（X）跳过”
-- 只输出结果，不要额外解释。
-
-参考风格：
-题目：阿里等企业上调AI算力存储token价格
+示例：
+（一）【行业趋势】题目：阿里等企业上调AI算力存储token价格
 内容：3月18日，阿里云官网发布调价公告，将于2026年4月18日起对全球AI算力、存储等服务涨价5%-34%，覆盖全栈云产品。核心高算力规格涨幅25%-34%，通用规格涨5%。今年以来百度、腾讯、亚马逊、谷歌等也已密集上调。
 点评：
-1. 云计算行业转向“利润优先”阶段。AI智能体带动Token消耗激增（如OpenClaw单次任务消耗是普通聊天的千百倍），叠加硬件成本上涨，云商边际成本上升。
-2. Token精细化运营成竞争关键。结构化涨幅体现“高算力高价值”分层理念，企业需构建“算力-模型-应用”一体化体系提升效益。
+1. 云计算行业转向“利润优先”阶段。AI智能体带动Token消耗激增，叠加硬件成本上涨，云商边际成本上升。
+2. Token精细化运营成竞争关键。结构化涨幅体现“高算力高价值”分层理念，企业需构建一体化体系提升效益。
 
-新闻列表：
+如果某条新闻属于“普通产品发布”“国内小公司融资”“单一技术论文”，请直接输出“（X）跳过”。
+
+现在开始，为以下新闻生成候选条目：
+
 {news_text}
 
-请输出所有候选（跳过的不输出），每条之间空一行。只输出结果，不要额外解释。"""
+请直接输出结果，不要有任何额外解释或Markdown格式。每条之间空一行。"""
     
     headers = {"Authorization": f"Bearer {ZHIPU_API_KEY}", "Content-Type": "application/json"}
     payload = {"model": "glm-4-flash", "messages": [{"role": "user", "content": prompt}], "temperature": 0.5, "max_tokens": 4000}
     try:
         resp = requests.post(ZHIPU_API_URL, json=payload, headers=headers, timeout=60)
         if resp.status_code == 200:
-            return resp.json()["choices"][0]["message"]["content"]
+            content = resp.json()["choices"][0]["message"]["content"]
+            print(f"候选生成原始返回长度: {len(content)}")
+            return content
         else:
             print(f"生成候选失败: {resp.status_code}")
             return ""
@@ -246,25 +250,46 @@ def multi_model_generate(prompt: str) -> Dict[str, str]:
             results[name] = future.result()
     return results
 
-# ========== 解析与合并 ==========
+# ========== 解析与合并（增强版） ==========
 def parse_briefing_entries(text: str) -> List[Dict]:
+    """
+    从模型返回的文本中提取新闻条目，支持多种格式：
+    - 标准格式：题目：...\n内容：...\n点评：\n1. ...\n2. ...
+    - Markdown 格式：**题目：...** 等
+    - 无标签的纯文本（尽力提取）
+    """
     entries = []
-    # 按（一）、（二）或连续两个换行分割
+    # 首先尝试按（一）、（二）或空行分割
     blocks = re.split(r'\n\s*\n|（[一二三四五六七八九十]+）', text)
     for block in blocks:
         block = block.strip()
         if not block:
             continue
-        title_match = re.search(r'题目[：:]\s*(.+?)(?=\n|$)', block)
+        
+        # 提取标题：优先匹配“题目：”或“**题目：”
+        title_match = re.search(r'(?:题目|标题)[：:]\s*(.+?)(?=\n|$)', block)
+        if not title_match:
+            # 尝试匹配以数字或*开头的行
+            lines = block.split('\n')
+            for line in lines:
+                if '题目' in line or '标题' in line:
+                    title_match = re.search(r'[：:]\s*(.+)$', line)
+                    if title_match:
+                        break
         if not title_match:
             continue
         title = title_match.group(1).strip()
+        
+        # 提取内容
         content_match = re.search(r'内容[：:]\s*(.+?)(?=\n点评|\n\d+\.|\n*$)', block, re.DOTALL)
         content = content_match.group(1).strip() if content_match else ""
+        
+        # 提取观点
         points = re.findall(r'\d+\.\s*(.+?)(?=\n\d+\.|\n*$)', block, re.DOTALL)
         points = [p.strip() for p in points[:2]]
         if len(points) < 2:
             points.append("")
+        
         entries.append({
             "title": title,
             "content": content,
@@ -284,6 +309,9 @@ def merge_multi_model_outputs(all_outputs: Dict[str, str]) -> str:
         entries = parse_briefing_entries(text)
         model_entries[model_name] = entries
         print(f"  解析 {model_name}: {len(entries)} 条")
+        if len(entries) == 0:
+            # 打印原始文本片段帮助调试
+            print(f"    原始文本开头: {text[:200]}...")
     
     all_items = []
     for model, entries in model_entries.items():
@@ -354,11 +382,15 @@ def generate_normal_briefing(candidates_text: str) -> str:
 {candidates_text}
 
 ## 输出要求
-- 每条格式为：题目：...\n内容：...\n点评：\n1. ...\n2. ...
-- 标题包含核心主体和动作，不加多余修饰。
+- 每条格式必须为：
+  题目：...\n内容：...\n点评：\n1. ...\n2. ...
+- 标题包含核心主体和动作。
 - 内容包含时间、具体数字、涉及范围。
 - 观点分两点，每点有逻辑链。
-- 只输出结果，不要额外解释。
+- 不要添加任何Markdown标记（如**、*、-等），只输出纯文本。
+- 若没有符合的，输出“今日无符合标准的重磅事件”。
+
+请直接输出结果：
 """
     all_outputs = multi_model_generate(prompt)
     for name, content in all_outputs.items():
