@@ -1,0 +1,31 @@
+# .github/workflows/daily_brief.yml
+name: 每日新闻简报
+
+on:
+  schedule:
+    # 每天北京时间上午8:30执行（UTC时间0:30）
+    - cron: '30 0 * * *'
+  workflow_dispatch:  # 允许你手动触发工作流
+
+jobs:
+  generate-brief:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      
+      - name: 设置Python环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      
+      - name: 安装依赖
+        run: |
+          pip install feedparser requests
+      
+      - name: 运行简报生成脚本
+        env:
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+        run: python news_brief.py
