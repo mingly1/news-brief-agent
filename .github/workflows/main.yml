@@ -5,27 +5,30 @@ on:
   schedule:
     # 每天北京时间上午8:30执行（UTC时间0:30）
     - cron: '30 0 * * *'
-  workflow_dispatch:  # 允许你手动触发工作流
+  workflow_dispatch:
 
 jobs:
   generate-brief:
     runs-on: ubuntu-latest
-    
+
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
-      
+
       - name: 设置Python环境
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      
+
       - name: 安装依赖
         run: |
-          pip install feedparser requests
-      
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
       - name: 运行简报生成脚本
         env:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
         run: python news_brief.py
