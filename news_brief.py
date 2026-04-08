@@ -161,13 +161,13 @@ MODELS = {
         "model_name": "glm-4-flash",
         "enabled": bool(ZHIPU_API_KEY)
     },
-    "deepseek": {
-        "name": "DeepSeek-V3",
-        "api_url": "https://api.deepseek.com/v1/chat/completions",
-        "api_key": DEEPSEEK_API_KEY,
-        "model_name": "deepseek-chat",
-        "enabled": bool(DEEPSEEK_API_KEY)
-    },
+    # "deepseek": {
+    #     "name": "DeepSeek-V3",
+    #     "api_url": "https://api.deepseek.com/v1/chat/completions",
+    #     "api_key": DEEPSEEK_API_KEY,
+    #     "model_name": "deepseek-chat",
+    #     "enabled": bool(DEEPSEEK_API_KEY)
+    # },
     "qwen": {
         "name": "通义千问",
         "api_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
