@@ -14,6 +14,7 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
       FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+      FEISHU_FEEDBACK_FORM_URL: ${{ secrets.FEISHU_FEEDBACK_FORM_URL }}
 
     steps:
       - name: Checkout repo
