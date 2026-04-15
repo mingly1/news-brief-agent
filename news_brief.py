@@ -1256,8 +1256,16 @@ def save_push_history(final_brief: str, selected_items: List[Dict[str, Any]] = N
 # =========================
 def build_output(final_brief: str) -> str:
     today_str = datetime.now().strftime("%Y年%m月%d日")
+
+    feedback_part = ""
+    if FEISHU_FEEDBACK_FORM_URL:
+        feedback_part = (
+            "\n\n—— 反馈入口 ——\n"
+            f"请填写反馈表：{FEISHU_FEEDBACK_FORM_URL}\n"
+        )
+
     feedback_template = (
-        "\n\n—— 反馈模板 ——\n"
+        "\n—— 备用反馈模板 ——\n"
         "#反馈\n"
         "总分：1-5\n"
         "选题分：1-5\n"
@@ -1275,6 +1283,7 @@ def build_output(final_brief: str) -> str:
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"生成时间：{datetime.now().strftime('%H:%M:%S')}\n"
         f"🤖 智能体自动生成"
+        f"{feedback_part}"
         f"{feedback_template}"
     )
 
