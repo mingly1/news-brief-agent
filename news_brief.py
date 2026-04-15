@@ -44,19 +44,21 @@ ZHIPU_API_KEY = os.getenv("ZHIPU_API_KEY", "")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 QWEN_API_KEY = os.getenv("QWEN_API_KEY", "")
 FEISHU_WEBHOOK = os.getenv("FEISHU_WEBHOOK", "")
+FEISHU_FEEDBACK_FORM_URL = os.getenv("FEISHU_FEEDBACK_FORM_URL", "")
 
 SOURCE_POOLS = {
     "signal_pool": [
         # 国内高频线索池
-        "https://rsshub.rssforever.com/wallstreetcn/live",
-        "https://rsshub.rssforever.com/cls/telegraph",
-        "https://hub.slarker.me/wallstreetcn/live",
+        # "https://rsshub.rssforever.com/wallstreetcn/live",
+        # "https://rsshub.rssforever.com/cls/telegraph",
+        # "https://hub.slarker.me/wallstreetcn/live",
         "https://hub.slarker.me/cls/telegraph",
         # 政策与规则
         "https://www.whitehouse.gov/feed/",
-        "https://www.miit.gov.cn/rss/rss.xml",
-        "https://www.miit.gov.cn/rss/zcwj.xml",
-        "http://www.caict.ac.cn/rss/rss.xml",
+        
+        # "https://www.miit.gov.cn/rss/rss.xml",
+        # "https://www.miit.gov.cn/rss/zcwj.xml",
+        # "http://www.caict.ac.cn/rss/rss.xml",
         # 巨头官方/高信号池
         "https://openai.com/news/rss.xml",
         "https://blogs.microsoft.com/ai/feed/",
@@ -70,28 +72,31 @@ SOURCE_POOLS = {
     ],
     "web_signal_pool": [
         {"name": "C114 AI", "url": "https://www.c114.com.cn/ai/"},
-        {"name": "猫目新闻", "url": "https://maomu.com/news"},
+        # {"name": "猫目新闻", "url": "https://maomu.com/news"},
         {"name": "科创板日报AI", "url": "https://www.chinastarmarket.cn/subject/1321"},
         {"name": "财联社AI", "url": "https://www.cls.cn/subject/1321"},
         {"name": "财新科技", "url": "https://www.caixin.com/tech/"},
         {"name": "IT之家AI", "url": "https://next.ithome.com/ai"},
         # === 新增：深度科技与财经媒体 ===
         {"name": "晚点LatePost", "url": "https://www.latepost.com/"},
-        {"name": "36氪-未来汽车日报", "url": "https://auto.36kr.com/"},
-        {"name": "36氪-8点1氪", "url": "https://36kr.com/information/8am"},
+        
+        # {"name": "36氪-未来汽车日报", "url": "https://auto.36kr.com/"},
+        # {"name": "36氪-8点1氪", "url": "https://36kr.com/information/8am"},
+        
         {"name": "虎嗅-24小时", "url": "https://www.huxiu.com/moment/"},
         {"name": "界面新闻-科技", "url": "https://www.jiemian.com/lists/65.html"},
         {"name": "澎湃新闻-科技", "url": "https://www.thepaper.cn/list_2567"},
         {"name": "机器之心", "url": "https://www.jiqizhixin.com/"},
         {"name": "量子位", "url": "https://www.qbitai.com/"},
+        {"name": "C114 AI", "url": "https://www.c114.com.cn/ai/"}
     ],
     "noise_pool": [
-        "https://rsshub.rssforever.com/finance/sina/fast",
-        "https://hub.slarker.me/finance/sina/fast",
-        "https://www.qbitai.com/feed",
-        "https://www.jiqizhixin.com/feed",
-        "https://arxiv.org/rss/cs.AI",
-        "https://techcrunch.com/tag/artificial-intelligence/feed/",
+        # "https://rsshub.rssforever.com/finance/sina/fast",
+        # "https://hub.slarker.me/finance/sina/fast",
+        # "https://www.qbitai.com/feed",
+        # "https://www.jiqizhixin.com/feed",
+        # "https://arxiv.org/rss/cs.AI",
+        # "https://techcrunch.com/tag/artificial-intelligence/feed/",
     ]
 }
 
@@ -216,13 +221,13 @@ MODELS = {
         "model_name": "glm-4-flash",
         "enabled": bool(ZHIPU_API_KEY)
     },
-    "deepseek": {
-        "name": "DeepSeek-V3",
-        "api_url": "https://api.deepseek.com/v1/chat/completions",
-        "api_key": DEEPSEEK_API_KEY,
-        "model_name": "deepseek-chat",
-        "enabled": bool(DEEPSEEK_API_KEY)
-    },
+    # "deepseek": {
+    #     "name": "DeepSeek-V3",
+    #     "api_url": "https://api.deepseek.com/v1/chat/completions",
+    #     "api_key": DEEPSEEK_API_KEY,
+    #     "model_name": "deepseek-chat",
+    #     "enabled": bool(DEEPSEEK_API_KEY)
+    # },
     "qwen": {
         "name": "通义千问",
         "api_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
