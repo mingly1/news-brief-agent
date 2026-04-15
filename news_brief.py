@@ -1115,48 +1115,54 @@ def clean_title_for_brief(title: str) -> str:
     return title.strip()
 
 def render_one_news_item(news: Dict[str, Any]) -> str:
-    
     style_memory = load_style_memory()
     clean_title = clean_title_for_brief(news.get("title", ""))
 
-    style_guidance = "\n".join([
-        "领导风格偏好：",
-        f"- 偏好主题：{'；'.join(style_memory.get('topic_preferences', []))}",
-        f"- 需要压低：{'；'.join(style_memory.get('topic_penalties', []))}",
-        f"- 风格要求：{'；'.join(style_memory.get('style_preferences', []))}",
-        f"- 禁用表达：{'；'.join(style_memory.get('banned_phrases', []))}",
-        f"- 选题规则：{'；'.join(style_memory.get('selection_rules', []))}"
-    ])
+    topic_preferences = "；".join(style_memory.get("topic_preferences", []))
+    topic_penalties = "；".join(style_memory.get("topic_penalties", []))
+    style_preferences = "；".join(style_memory.get("style_preferences", []))
+    banned_phrases = "；".join(style_memory.get("banned_phrases", []))
+    selection_rules = "；".join(style_memory.get("selection_rules", []))
 
-    clean_title = clean_title_for_brief(news.get("title", ""))
+    style_guidance = f"""
+领导风格偏好：
+- 偏好主题：{topic_preferences}
+- 需压低主题：{topic_penalties}
+- 风格要求：{style_preferences}
+- 禁用表达：{banned_phrases}
+- 选题规则：{selection_rules}
+"""
+
     prompt = f"""你是科技巨头商业情报编辑。请只基于下面这条新闻，生成一条简报。
 
-            严格要求：
-            1. 只能输出这一条，不得扩展为其他新闻
-            2. 题目必须与原题目一致或仅轻微压缩
-            3. 内容只概括已知事实，不得补充不存在的信息
-            4. 点评必须且只能有2条
-            5. 点评必须围绕以下角度：
-            - 企业商业动作本身（组织调整、资本开支、基础设施、平台规则、并购投资）
-            - 对竞争格局、成本结构、供应链控制力、经营模式的影响
-            6. 内容优先写清楚：谁进行了什么组织/资本/基础设施动作，涉及哪些业务单元或资源配置变化
-            7. 不要写成政策评论，除非该新闻本身就是美国对华政策
-            8. 不要使用“有助于提升竞争力”“具有积极影响”这类空泛表述
-            9. 点评尽量落到具体商业含义，如：锁定资源、提高扩张确定性、抬高进入门槛、改善成本结构、增强供应链掌控力
-            
+{style_guidance}
 
-            新闻：
-            题目：{news.get("title", "")}
-            内容：{news.get("summary", "")}
-            链接：{news.get("link", "")}
+严格要求：
+1. 只能输出这一条，不得扩展为其他新闻。
+2. 题目必须与原题目一致或仅轻微压缩，且不要带股价尾巴、盘后表现、市值反应。
+3. 内容只概括已知事实，不得补充不存在的信息。
+4. 点评必须且只能有2条。
+5. 点评必须围绕以下角度：
+   - 企业商业动作本身（组织调整、资本开支、基础设施、平台规则、并购投资）
+   - 对竞争格局、成本结构、供应链控制力、经营模式的影响
+6. 内容优先写清楚：谁进行了什么组织/资本/基础设施动作，涉及哪些业务单元或资源配置变化。
+7. 不要泛泛评论宏观经济、社会治安、一般投资情绪。
+8. 不要写成政策评论，除非该新闻本身就是美国对华政策。
+9. 不要使用空泛表述，如：有助于提升竞争力、具有积极影响、体现了市场信心、反映了广泛关注。
+10. 如果这条新闻明显是旧闻、重复话题、宏观评论、榜单/排名、社会新闻，请尽量压缩表达，不要拔高。
 
-            输出格式必须严格如下：
-            题目：...
-            内容：...
-            点评：
-            1. ...
-            2. ...
-            """
+新闻：
+题目：{clean_title}
+内容：{news.get("summary", "")}
+链接：{news.get("link", "")}
+
+输出格式必须严格如下：
+题目：...
+内容：...
+点评：
+1. ...
+2. ...
+"""
 
     all_outputs = multi_model_generate(prompt)
     if not all_outputs:
