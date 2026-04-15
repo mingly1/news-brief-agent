@@ -3,6 +3,9 @@ name: Update Style Memory
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+  
 jobs:
   update-style-memory:
     runs-on: ubuntu-latest
