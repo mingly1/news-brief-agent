@@ -42,7 +42,7 @@ jobs:
 
       - name: Run brief generator
         run: |
-          python news_brief_local.py --days 2 --max-news 8
+          python news_brief.py --days 2 --max-news 8
 
       - name: Upload debug outputs
         uses: actions/upload-artifact@v4
