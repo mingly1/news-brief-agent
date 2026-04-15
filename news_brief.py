@@ -1287,6 +1287,9 @@ def build_output(final_brief: str) -> str:
         "意见：一句话说明\n"
     )
 
+    log(f"FEISHU_FEEDBACK_FORM_URL exists: {bool(FEISHU_FEEDBACK_FORM_URL)}")
+    log(f"FEISHU_FEEDBACK_FORM_URL value: {FEISHU_FEEDBACK_FORM_URL}")
+
     return (
         f"简报\n📰 AI新闻简报 · {today_str}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
