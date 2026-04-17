@@ -18,6 +18,16 @@ FEISHU_BITABLE_TABLE_ID = os.getenv("FEISHU_BITABLE_TABLE_ID", "")
 
 PROCESSED_FIELD_NAME = "是否已处理"
 
+required_envs = {
+    "FEISHU_APP_ID": FEISHU_APP_ID,
+    "FEISHU_APP_SECRET": FEISHU_APP_SECRET,
+    "FEISHU_BITABLE_APP_TOKEN": FEISHU_BITABLE_APP_TOKEN,
+    "FEISHU_BITABLE_TABLE_ID": FEISHU_BITABLE_TABLE_ID,
+}
+missing = [k for k, v in required_envs.items() if not v]
+if missing:
+    raise RuntimeError(f"缺少环境变量: {', '.join(missing)}")
+
 
 def get_tenant_access_token() -> str:
     url = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
@@ -39,10 +49,7 @@ def get_tenant_access_token() -> str:
 
     return data["tenant_access_token"]
 
-def append_feedback_log(record: dict):
-    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-    with open(FEEDBACK_LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
 def search_records(access_token: str) -> list[dict]:
     url = f"https://open.feishu.cn/open-apis/bitable/v1/apps/{FEISHU_BITABLE_APP_TOKEN}/tables/{FEISHU_BITABLE_TABLE_ID}/records/search"
     headers = {
@@ -100,13 +107,21 @@ def search_records(access_token: str) -> list[dict]:
     return all_records
 
 
+def append_feedback_log(record: dict):
+    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    with open(FEEDBACK_LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def map_bitable_record_to_feedback(item: dict) -> dict:
     fields = item.get("fields", {})
 
     def val(name, default=""):
         v = fields.get(name, default)
         if isinstance(v, list):
-            return "；".join([str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in v])
+            return "；".join(
+                [str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in v]
+            )
         return v
 
     def safe_int(v, default=0):
@@ -122,7 +137,7 @@ def map_bitable_record_to_feedback(item: dict) -> dict:
         except Exception:
             date_val = ""
 
-    feedback = {
+    return {
         "date": date_val or datetime.now().strftime("%Y-%m-%d"),
         "brief_id": str(val("brief_id", "")).strip(),
         "user": str(val("反馈人", "")).strip(),
@@ -135,11 +150,10 @@ def map_bitable_record_to_feedback(item: dict) -> dict:
         "issue_types": str(val("问题类型", "")).strip(),
         "feedback_text": str(val("意见", "")).strip(),
         "keep_items": str(val("应保留条目", "")).strip(),
-        "drop_items": str(val("应删除条目", "")).strip(),
+        "drop_items": str(val("应删条目", "")).strip(),
         "preferred_directions": str(val("推荐方向", "")).strip(),
-        "suppressed_directions": str(val("需压低方向", "")).strip()
+        "suppressed_directions": str(val("压低方向", "")).strip()
     }
-    return feedback
 
 
 def mark_record_processed(access_token: str, record_id: str):
@@ -165,6 +179,7 @@ def mark_record_processed(access_token: str, record_id: str):
     if data.get("code") != 0:
         raise RuntimeError(f"标记已处理失败: {data}")
 
+
 def main():
     token = get_tenant_access_token()
     records = search_records(token)
@@ -173,13 +188,15 @@ def main():
         print("没有新的未处理反馈")
         return
 
+    synced_count = 0
     for item in records:
         record_id = item.get("record_id", "")
         feedback = map_bitable_record_to_feedback(item)
         append_feedback_log(feedback)
         mark_record_processed(token, record_id)
+        synced_count += 1
 
-    print(f"已同步 {len(records)} 条反馈到 {FEEDBACK_LOG_FILE}")
+    print(f"已同步 {synced_count} 条反馈到 {FEEDBACK_LOG_FILE}")
 
 
 if __name__ == "__main__":
