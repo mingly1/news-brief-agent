@@ -60,7 +60,12 @@ def search_records(access_token: str) -> list[dict]:
             payload["page_token"] = page_token
 
         resp = requests.post(url, headers=headers, json=payload, timeout=30)
-        resp.raise_for_status()
+        print("search_records status:", resp.status_code)
+        print("search_records body:", resp.text)
+        
+        if resp.status_code != 200:
+            resp.raise_for_status()
+        
         data = resp.json()
         if data.get("code") != 0:
             raise RuntimeError(f"查询多维表格记录失败: {data}")
