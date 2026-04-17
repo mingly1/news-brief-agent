@@ -56,7 +56,7 @@ def search_records(access_token: str) -> list[dict]:
         print("search_records body:", resp.text)
 
         if resp.status_code != 200:
-            resp.raise_for_status()
+            raise RuntimeError(f"search_records http error: {resp.status_code} | body={resp.text}")
 
         data = resp.json()
         if data.get("code") != 0:
@@ -69,7 +69,6 @@ def search_records(access_token: str) -> list[dict]:
             fields = item.get("fields", {})
             processed_value = fields.get(PROCESSED_FIELD_NAME)
 
-            # 只保留“未处理”的记录
             if processed_value in (None, "", False, [], {}):
                 items.append(item)
 
