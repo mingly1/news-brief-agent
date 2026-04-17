@@ -90,8 +90,8 @@ SOURCE_POOLS = {
         {"name": "量子位", "url": "https://www.qbitai.com/"},
         {"name": "C114 AI", "url": "https://www.c114.com.cn/ai/"},
         {"name": "虎嗅硅谷动态", "url": "https://www.huxiu.com/moment/category_feed/4.html"},
-        {"name": "虎嗅大公司", "url": "https://www.huxiu.com/moment/category_feed/2.html"}
-        {"name": "钛媒体快报AGI", "url": "https://www.tmtpost.com/nictation/6413309"}
+        {"name": "虎嗅大公司", "url": "https://www.huxiu.com/moment/category_feed/2.html"},
+        {"name": "钛媒体快报AGI", "url": "https://www.tmtpost.com/nictation/6413309"},
     ],
     "noise_pool": [
         # "https://rsshub.rssforever.com/finance/sina/fast",
