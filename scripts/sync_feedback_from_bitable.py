@@ -25,7 +25,7 @@ def get_tenant_access_token() -> str:
         "app_id": FEISHU_APP_ID,
         "app_secret": FEISHU_APP_SECRET
     }
-    resp = requests.post(url, json=payload, timeout=20)
+    resp = requests.post(url, headers=headers, json=payload, timeout=30)
     resp.raise_for_status()
     data = resp.json()
     if data.get("code") != 0:
