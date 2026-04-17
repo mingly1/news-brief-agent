@@ -45,32 +45,34 @@ def search_records(access_token: str) -> list[dict]:
 
     while True:
         payload = {
-            "page_size": 100,
-            "filter": {
-                "conjunction": "and",
-                "conditions": [
-                    {
-                        "field_name": PROCESSED_FIELD_NAME,
-                        "operator": "isEmpty"
-                    }
-                ]
-            }
+            "page_size": 100
         }
         if page_token:
             payload["page_token"] = page_token
 
         resp = requests.post(url, headers=headers, json=payload, timeout=30)
+
         print("search_records status:", resp.status_code)
         print("search_records body:", resp.text)
-        
+
         if resp.status_code != 200:
             resp.raise_for_status()
-        
+
         data = resp.json()
         if data.get("code") != 0:
             raise RuntimeError(f"查询多维表格记录失败: {data}")
 
-        items = data.get("data", {}).get("items", [])
+        raw_items = data.get("data", {}).get("items", [])
+        items = []
+
+        for item in raw_items:
+            fields = item.get("fields", {})
+            processed_value = fields.get(PROCESSED_FIELD_NAME)
+
+            # 只保留“未处理”的记录
+            if processed_value in (None, "", False, [], {}):
+                items.append(item)
+
         all_records.extend(items)
 
         page_token = data.get("data", {}).get("page_token")
