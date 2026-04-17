@@ -25,14 +25,24 @@ def get_tenant_access_token() -> str:
         "app_id": FEISHU_APP_ID,
         "app_secret": FEISHU_APP_SECRET
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=30)
-    resp.raise_for_status()
+
+    resp = requests.post(url, json=payload, timeout=30)
+    print("get_tenant_access_token status:", resp.status_code)
+    print("get_tenant_access_token body:", resp.text)
+
+    if resp.status_code != 200:
+        raise RuntimeError(f"获取 tenant_access_token 失败: http={resp.status_code} body={resp.text}")
+
     data = resp.json()
     if data.get("code") != 0:
         raise RuntimeError(f"获取 tenant_access_token 失败: {data}")
+
     return data["tenant_access_token"]
 
-
+def append_feedback_log(record: dict):
+    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    with open(FEEDBACK_LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
 def search_records(access_token: str) -> list[dict]:
     url = f"https://open.feishu.cn/open-apis/bitable/v1/apps/{FEISHU_BITABLE_APP_TOKEN}/tables/{FEISHU_BITABLE_TABLE_ID}/records/search"
     headers = {
@@ -67,9 +77,17 @@ def search_records(access_token: str) -> list[dict]:
 
         for item in raw_items:
             fields = item.get("fields", {})
-            processed_value = fields.get(PROCESSED_FIELD_NAME)
+            processed_value = fields.get(PROCESSED_FIELD_NAME, None)
 
-            if processed_value in (None, "", False, [], {}):
+            is_processed = False
+            if processed_value is True:
+                is_processed = True
+            elif isinstance(processed_value, list) and len(processed_value) > 0:
+                is_processed = True
+            elif isinstance(processed_value, str) and processed_value.strip() not in ("", "False", "false", "0"):
+                is_processed = True
+
+            if not is_processed:
                 items.append(item)
 
         all_records.extend(items)
@@ -82,25 +100,23 @@ def search_records(access_token: str) -> list[dict]:
     return all_records
 
 
-def append_feedback_log(record: dict):
-    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-    with open(FEEDBACK_LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-
 def map_bitable_record_to_feedback(item: dict) -> dict:
     fields = item.get("fields", {})
 
     def val(name, default=""):
         v = fields.get(name, default)
         if isinstance(v, list):
-            # 单选/多选/人员字段都可能是 list
             return "；".join([str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in v])
         return v
 
+    def safe_int(v, default=0):
+        try:
+            return int(str(v).strip())
+        except Exception:
+            return default
+
     date_val = val("日期", "")
     if isinstance(date_val, (int, float)):
-        # 如果飞书日期返回时间戳毫秒
         try:
             date_val = datetime.fromtimestamp(date_val / 1000).strftime("%Y-%m-%d")
         except Exception:
@@ -110,10 +126,10 @@ def map_bitable_record_to_feedback(item: dict) -> dict:
         "date": date_val or datetime.now().strftime("%Y-%m-%d"),
         "brief_id": str(val("brief_id", "")).strip(),
         "user": str(val("反馈人", "")).strip(),
-        "total_score": int(str(val("总分", "0")).strip() or 0),
-        "topic_score": int(str(val("选题分", "0")).strip() or 0),
-        "importance_score": int(str(val("重要性分", "0")).strip() or 0),
-        "style_score": int(str(val("风格分", "0")).strip() or 0),
+        "total_score": safe_int(val("总分", "0")),
+        "topic_score": safe_int(val("选题分", "0")),
+        "importance_score": safe_int(val("重要性分", "0")),
+        "style_score": safe_int(val("风格分", "0")),
         "best_item": str(val("最满意的一条", "")).strip(),
         "worst_item": str(val("最不满意的一条", "")).strip(),
         "issue_types": str(val("问题类型", "")).strip(),
@@ -137,12 +153,17 @@ def mark_record_processed(access_token: str, record_id: str):
             PROCESSED_FIELD_NAME: True
         }
     }
+
     resp = requests.put(url, headers=headers, json=payload, timeout=20)
-    resp.raise_for_status()
+    print("mark_record_processed status:", resp.status_code)
+    print("mark_record_processed body:", resp.text)
+
+    if resp.status_code != 200:
+        raise RuntimeError(f"标记已处理 http失败: {resp.status_code} | body={resp.text}")
+
     data = resp.json()
     if data.get("code") != 0:
         raise RuntimeError(f"标记已处理失败: {data}")
-
 
 def main():
     token = get_tenant_access_token()
