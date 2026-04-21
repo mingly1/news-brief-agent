@@ -244,6 +244,67 @@ MODELS = {
 # =========================
 # 通用函数
 # =========================
+def get_article_link_for_display(article: Dict[str, Any]) -> str:
+    link = str(article.get("link", "")).strip()
+    if link.startswith("http://") or link.startswith("https://"):
+        return link
+    return "链接待核验"
+
+def force_news_meta_block(text: str, news_date: str, news_link: str) -> str:
+    """
+    强制让模型输出包含：
+    题目：
+    日期：
+    链接：
+    内容：
+    点评：
+    """
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return text
+
+    new_lines = []
+    has_date = any(line.startswith("日期：") for line in lines)
+    has_link = any(line.startswith("链接：") for line in lines)
+
+    for line in lines:
+        if line.startswith("题目："):
+            new_lines.append(line)
+            if not has_date:
+                new_lines.append(f"日期：{news_date}")
+            if not has_link:
+                new_lines.append(f"链接：{news_link}")
+            continue
+
+        if line.startswith("日期："):
+            new_lines.append(f"日期：{news_date}")
+            continue
+
+        if line.startswith("链接："):
+            new_lines.append(f"链接：{news_link}")
+            continue
+
+        if line.startswith("内容："):
+            content = re.sub(r"^内容[：:]\s*", "", line).strip()
+            content = re.sub(
+                r"^\d{4}年\d{1,2}月\d{1,2}日(?:\s*\d{1,2}:\d{2})?[，,、：:\s]*",
+                "",
+                content
+            ).strip()
+            new_lines.append(f"内容：{content}")
+            continue
+
+        new_lines.append(line)
+
+    if not any(line.startswith("日期：") for line in new_lines):
+        new_lines.insert(1 if new_lines and new_lines[0].startswith("题目：") else 0, f"日期：{news_date}")
+
+    if not any(line.startswith("链接：") for line in new_lines):
+        insert_at = 2 if new_lines and new_lines[0].startswith("题目：") else 0
+        new_lines.insert(insert_at, f"链接：{news_link}")
+
+    return "\n".join(new_lines)
+    
 def load_style_memory() -> dict:
     path = BASE_DIR / "memory" / "style_memory.json"
     if path.exists():
@@ -1029,8 +1090,13 @@ def pick_candidate_ids(news_list: List[Dict[str, Any]]) -> List[int]:
 
     news_text = ""
     for i, news in enumerate(news_list, 1):
+        news_date = get_news_date_for_display(news)
+        news_link = get_article_link_for_display(news)
+        
         news_text += (
             f"{i}. 标题：{news['title']}\n"
+            f"   新闻日期：{news_date}\n"
+            f"   原始链接：{news_link}\n"
             f"   摘要：{news['summary'][:200]}\n"
             f"   标签：lane={news.get('lane','')} geo={news.get('geo','')} entity={news.get('entity','')} "
             f"importance={news.get('importance_score',0)} freshness={news.get('freshness_score',0)}\n\n"
@@ -1044,6 +1110,7 @@ def pick_candidate_ids(news_list: List[Dict[str, Any]]) -> List[int]:
             3. 不要选择模型更新、普通产品发布、价格页变化、国内AI政策
             4. 不要新增候选列表之外的任何新闻
             5. 只返回编号，按重要性排序
+            6. 优先保留新闻日期明确、原始链接明确的条目；若链接待核验，应显著降低优先级
 
             候选新闻：
             {news_text}
@@ -1126,6 +1193,8 @@ def clean_title_for_brief(title: str) -> str:
 def render_one_news_item(news: Dict[str, Any]) -> str:
     style_memory = load_style_memory()
     clean_title = clean_title_for_brief(news.get("title", ""))
+    news_date = get_news_date_for_display(news)
+    news_link = get_article_link_for_display(news)
 
     topic_preferences = "；".join(style_memory.get("topic_preferences", []))
     topic_penalties = "；".join(style_memory.get("topic_penalties", []))
@@ -1160,19 +1229,25 @@ def render_one_news_item(news: Dict[str, Any]) -> str:
 9. 不要使用空泛表述，如：有助于提升竞争力、具有积极影响、体现了市场信心、反映了广泛关注。
 10. 如果这条新闻明显是旧闻、重复话题、宏观评论、榜单/排名、社会新闻，请尽量压缩表达，不要拔高。
 11. 不能出现以前/过时的题目，只能选择当天24小时内的新闻事件。
+12. 必须单独输出“日期：”和“链接：”字段，不能把它们藏进内容里。
+13. “链接：”字段必须原样使用给定原始链接，不得改写、缩写、替换成来源名。
+14. 如果链接为空或不可用，必须输出“链接：链接待核验”，不得编造链接。
 
 新闻：
 题目：{clean_title}
+新闻日期：{news_date}
+原始链接：{news_link}
 内容：{news.get("summary", "")}
 链接：{news.get("link", "")}
 
 输出格式必须严格如下：
 题目：...
-内容：XX年XX月XX日（真实日期），...
+日期：{news_date}
+链接：{news_link}
+内容：...
 点评：
 1. ...
 2. ...
-"""
 
     all_outputs = multi_model_generate(prompt)
     if not all_outputs:
@@ -1182,8 +1257,10 @@ def render_one_news_item(news: Dict[str, Any]) -> str:
     if not valid_outputs:
         return ""
 
-    best = max(valid_outputs.items(), key=lambda x: len(x[1]))[1]
-    return trim_brief_to_two_points(best).strip()
+   best = max(valid_outputs.items(), key=lambda x: len(x[1]))[1]
+   best = trim_brief_to_two_points(best).strip()
+   best = force_news_meta_block(best, news_date, news_link)
+   return best
 
 def render_final_brief_from_selected_events(selected_events: List[Dict[str, Any]]) -> str:
     if not selected_events:
