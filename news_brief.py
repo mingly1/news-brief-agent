@@ -1257,11 +1257,10 @@ def render_one_news_item(news: Dict[str, Any]) -> str:
     valid_outputs = {k: v for k, v in all_outputs.items() if v.strip()}
     if not valid_outputs:
         return ""
-
-   best = max(valid_outputs.items(), key=lambda x: len(x[1]))[1]
-   best = trim_brief_to_two_points(best).strip()
-   best = force_news_meta_block(best, news_date, news_link)
-   return best
+    best = max(valid_outputs.items(), key=lambda x: len(x[1]))[1]
+    best = trim_brief_to_two_points(best).strip()
+    best = force_news_meta_block(best, news_date, news_link)
+    return best
 
 def render_final_brief_from_selected_events(selected_events: List[Dict[str, Any]]) -> str:
     if not selected_events:
