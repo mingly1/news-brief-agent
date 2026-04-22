@@ -438,7 +438,7 @@ def build_event_key(article: Dict[str, Any]) -> str:
 
     obj = ""
     object_markers = [
-        "散户", "retail", "ipo", "数据中心", "data center", "燃料电池", "电力",
+        "散户", "retail", "ipo", "数据中心", "data center", "燃料电池", "电力","算力",
         "技术委员会", "cto", "中国", "china", "第三方工具", "订阅"
     ]
     for marker in object_markers:
@@ -473,7 +473,8 @@ def is_model_update_noise(text: str) -> bool:
     ]
     strategy_words = [
         "租赁",  "资本开支", "数据中心", "成立新事业群",
-        "重组", "整合", "限制", "禁令", "实体清单", "审查"
+        "重组", "整合", "限制", "禁令", "实体清单", "审查",
+         "收购","加购","采购","采购算力","架构调整","算力订单","战略合作","战略提速","收紧算力","机制创新","新规则","上调算力","竞争"
     ]
 
     has_version = any(re.search(p, text, re.I) for p in version_patterns)
@@ -676,12 +677,13 @@ def calculate_importance_score(article: Dict[str, Any]) -> int:
 
     strong_markers = [
        "数据中心", "智算中心",
-        "训练集群", "推理集群", "成立事业群", "组织调整", "重组", "整合",
+        "训练集群", "推理集群", "成立事业群", "组织调整", "架构调整","重组", "整合",
         "出口管制", "实体清单", "禁令", "审查", "行政令", "第三方工具",
-        "燃料电池电力", "供电协议", "电力采购"
+        "燃料电池电力", "供电协议", "电力采购",
+        "收购","加购","采购","架构调整","算力订单","战略合作"
     ]
     weak_markers = [
-        "发布", "推出", "升级", "增强", "新模型", "版本", "preview", "beta"
+        "发布", "推出", "升级", "增强", "新模型", "版本", "preview", "beta",
     ]
 
     if contains_any(text, strong_markers):
@@ -1103,7 +1105,6 @@ def pick_candidate_ids(news_list: List[Dict[str, Any]]) -> List[int]:
         )
 
     prompt = f"""你是科技巨头商业情报编辑。请从下面候选新闻中选择最值得写入简报的条目。
-
             原则：
             1. 重要性优先于时效性
             2. 只保留“科技巨头重大商业动作”和“美国对华重大政策”
@@ -1248,7 +1249,7 @@ def render_one_news_item(news: Dict[str, Any]) -> str:
 点评：
 1. ...
 2. ...
-
+"""
     all_outputs = multi_model_generate(prompt)
     if not all_outputs:
         return ""
