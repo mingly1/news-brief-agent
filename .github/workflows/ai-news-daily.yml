@@ -49,13 +49,13 @@ jobs:
       - name: Run raw monitor at 07:30
         if: github.event_name == 'schedule' && github.event.schedule == '30 23 * * *'
         run: |
-          python news_brief_local.py --mode raw_monitor --days 2 --max-news 30
-
+          python news_brief.py --mode raw_monitor --days 2 --max-news 30
+      
       - name: Run brief at 11:00
         if: github.event_name == 'schedule' && github.event.schedule == '0 3 * * *'
         run: |
-          python news_brief_local.py --mode brief --days 2 --max-news 6
-
+          python news_brief.py --mode brief --days 2 --max-news 6
+      
       - name: Manual run
         if: github.event_name == 'workflow_dispatch'
         run: |
