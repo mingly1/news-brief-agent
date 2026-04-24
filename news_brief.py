@@ -6,6 +6,7 @@ import json
 import argparse
 from pathlib import Path
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import List, Dict, Any
 from urllib.parse import urlparse, urljoin
 from difflib import SequenceMatcher
@@ -33,6 +34,8 @@ CACHE_DIR.mkdir(exist_ok=True)
 
 PUSHED_HISTORY_FILE = CACHE_DIR / "pushed_history.json"
 RAW_NEWS_FILE = CACHE_DIR / "raw_news.json"
+RAW_MONITOR_FILE = CACHE_DIR / "raw_monitor_brief.txt"
+RAW_MONITOR_JSON_FILE = CACHE_DIR / "raw_monitor_items.json"
 FILTERED_NEWS_FILE = CACHE_DIR / "filtered_news.json"
 CANDIDATES_FILE = CACHE_DIR / "candidates_text.json"
 FINAL_BRIEF_FILE = CACHE_DIR / "final_brief.txt"
@@ -43,6 +46,9 @@ DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 QWEN_API_KEY = os.getenv("QWEN_API_KEY", "")
 FEISHU_WEBHOOK = os.getenv("FEISHU_WEBHOOK", "")
 FEISHU_FEEDBACK_FORM_URL = os.getenv("FEISHU_FEEDBACK_FORM_URL", "")
+
+APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Shanghai")
+APP_TZ = ZoneInfo(APP_TIMEZONE)
 
 SOURCE_POOLS = {
     "signal_pool": [
@@ -70,6 +76,12 @@ SOURCE_POOLS = {
     ],
     "web_signal_pool": [
         {"name": "C114 AI", "url": "https://www.c114.com.cn/ai/"},
+        # DeepSeek 官方/半官方监测源：用于发现模型、API、价格和仓库变化
+        {"name": "DeepSeek API Docs", "url": "https://api-docs.deepseek.com/"},
+        {"name": "DeepSeek News", "url": "https://api-docs.deepseek.com/news"},
+        {"name": "DeepSeek Pricing", "url": "https://api-docs.deepseek.com/quick_start/pricing"},
+        {"name": "DeepSeek GitHub", "url": "https://github.com/deepseek-ai"},
+        {"name": "DeepSeek HuggingFace", "url": "https://huggingface.co/deepseek-ai"},
         # {"name": "猫目新闻", "url": "https://maomu.com/news"},
         {"name": "科创板日报AI", "url": "https://www.chinastarmarket.cn/subject/1321"},
         {"name": "财联社AI", "url": "https://www.cls.cn/subject/1321"},
@@ -106,7 +118,8 @@ WEB_SIGNAL_SOURCES = SOURCE_POOLS["web_signal_pool"]
 
 IMPORTANT_ENTITIES = [
     "openai", "microsoft", "google", "alphabet", "meta", "amazon", "aws",
-    "nvidia", "anthropic", "spacex", "xai", "apple", "tesla",
+    "nvidia", "anthropic", "deepseek", "deepseek ai", "深度求索", "幻方量化",
+    "spacex", "xai", "apple", "tesla",
     "intel", "oracle", "softbank", "tsmc", "samsung",
     "英特尔", "甲骨文", "软银", "台积电", "三星",
     "阿里", "阿里云", "百度", "腾讯", "腾讯云", "华为", "华为云", "字节", "火山引擎",
@@ -116,7 +129,8 @@ IMPORTANT_ENTITIES = [
 
 BIGTECH_CORE_ENTITIES = {
     "openai", "microsoft", "google", "alphabet", "meta", "amazon", "aws",
-    "nvidia", "anthropic", "spacex", "xai", "apple", "tesla",
+    "nvidia", "anthropic", "deepseek", "deepseek ai", "深度求索", "幻方量化",
+    "spacex", "xai", "apple", "tesla",
     "intel", "oracle", "softbank", "tsmc", "samsung",
     "英特尔", "甲骨文", "软银", "台积电", "三星",
     "阿里", "阿里云", "百度", "腾讯", "腾讯云", "华为", "华为云", "字节", "火山引擎",
@@ -171,7 +185,7 @@ NOISE_KEYWORDS = [
     "论文", "benchmark", "测评", "评测", "demo", "演示",
     "开源项目", "种子轮", "天使轮", "小游戏", "消费级", "arxiv",
 
-     "模型发布", "模型升级", "小版本升级",
+     "模型升级", "小版本升级",
     "能力增强", "编程能力增强", "推理能力增强", "多模态升级",
 
     "价格页", "计费页", "页面内容发生变化", "pricing page", "page changed",
@@ -236,10 +250,60 @@ MINOR_MODEL_NOISE = [
 
 CORE_AI_ENTITIES = set(BIGTECH_CORE_ENTITIES) | {
     "amd", "broadcom", "博通", "字节跳动", "bytedance",
+    "deepseek", "deepseek ai", "深度求索", "幻方量化",
     "欧盟", "eu", "european commission", "英国", "uk", "cma",
     "中国工信部", "工信部", "国家发改委", "网信办"
 }
 
+RAW_MONITOR_ENTITIES = [
+    "openai", "microsoft", "google", "deepmind", "meta", "amazon", "aws",
+    "anthropic", "nvidia", "amd", "broadcom", "oracle", "xai",
+    "deepseek", "deepseek ai", "深度求索", "幻方量化",
+    "阿里", "阿里云", "百度", "腾讯", "腾讯云", "华为", "华为云", "字节", "火山引擎",
+    "白宫", "美国商务部", "bis", "欧盟", "欧盟委员会"
+]
+
+RAW_MONITOR_ACTION_WORDS = [
+    "发布", "推出", "上线", "开放", "宣布", "披露", "更新", "升级",
+    "收购", "并购", "投资", "合作", "战略合作", "签署", "订单", "采购",
+    "数据中心", "算力", "芯片", "gpu", "agent", "智能体", "api", "模型",
+    "launch", "release", "released", "announce", "announces", "unveil",
+    "roll out", "partnership", "acquisition", "investment", "data center",
+    "gpu", "chip", "api", "model"
+]
+
+RAW_MONITOR_EXCLUDE_WORDS = [
+    "股价", "盘后", "市值", "目标价", "分析师称",
+    "榜单", "排名", "早报", "日报", "晚报", "周报", "合集", "盘点",
+    "token价格", "币价", "加密货币", "crypto",
+    "招聘", "活动预告", "直播", "教程", "课程", "广告"
+]
+
+RAW_MONITOR_MAX_ITEMS = 30
+RAW_MONITOR_MAX_PER_ENTITY = 5
+BRIEF_MAX_PER_ENTITY = 1
+
+FLAGSHIP_MODEL_KEYWORDS = [
+    "gpt-5", "gpt 5", "gpt-5.5", "gpt 5.5",
+    "deepseek-v4", "deepseek v4", "deepseek-v4-flash", "deepseek-v4-pro",
+    "claude 5", "gemini 3", "llama 5", "qwen4", "qwen 4", "通义千问4",
+    "sora 2"
+]
+
+CONTENT_MARKETING_KEYWORDS = [
+    "助力", "帮助", "案例", "客户案例", "应用案例", "实践",
+    "天文学家", "研究人员", "环保", "可持续", "医疗", "教育",
+    "scientists", "researchers", "helps", "using ai", "customer story",
+    "case study", "sustainability", "astronomers"
+]
+
+HARD_ACTION_KEYWORDS = [
+    "发布", "推出", "上线", "开放", "宣布", "收购", "并购", "投资",
+    "战略合作", "签署协议", "订单", "采购", "数据中心", "资本开支",
+    "出口管制", "禁令", "实体清单", "组织调整", "架构调整",
+    "launch", "release", "unveil", "acquisition", "partnership",
+    "data center", "capex", "export control", "order"
+]
 
 
 TECH_CONTEXT_MARKERS = [
@@ -299,6 +363,29 @@ MODELS = {
 # =========================
 # 通用函数
 # =========================
+def now_local() -> datetime:
+    return datetime.now(APP_TZ).replace(tzinfo=None)
+
+def is_valid_brief_date(article: Dict[str, Any]) -> bool:
+    """
+    简报日期硬规则：
+    - 必须有明确发布时间；
+    - 只允许今天或昨天；
+    - 不允许前两天及更早；
+    - 不允许未来超过2小时，避免页面日期解析错误。
+    """
+    pub_time = article.get("event_time") or article.get("time")
+    if not isinstance(pub_time, datetime):
+        return False
+
+    now = now_local()
+    if pub_time > now + timedelta(hours=2):
+        return False
+
+    today = now.date()
+    yesterday = today - timedelta(days=1)
+    return pub_time.date() in {today, yesterday}
+
 def get_article_link_for_display(article: Dict[str, Any]) -> str:
     link = str(article.get("link", "")).strip()
     if link.startswith("http://") or link.startswith("https://"):
@@ -375,7 +462,7 @@ def load_style_memory() -> dict:
     }
 
 def log(msg: str):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
+    print(f"[{now_local().strftime('%H:%M:%S')}] {msg}")
 
 def load_json(path: Path, default):
     if path.exists():
@@ -418,7 +505,7 @@ def parse_datetime_from_any(text: str):
     if not text:
         return None
 
-    now = datetime.now()
+    now = now_local()
 
     patterns = [
         r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})[日]?\s*(\d{1,2}:\d{2})?",
@@ -446,6 +533,34 @@ def parse_datetime_from_any(text: str):
 
     return None
 
+def extract_event_date_from_text(text: str):
+    """从二手新闻正文中识别“事件发生/发布”的日期，用来防止今天媒体转载前两天旧闻。"""
+    if not text:
+        return None
+
+    now = now_local()
+    patterns = [
+        r"(20\d{2})年(\d{1,2})月(\d{1,2})日.{0,30}(发布|推出|宣布|上线|开放|披露|表示|称|更新)",
+        r"(\d{1,2})月(\d{1,2})日.{0,30}(发布|推出|宣布|上线|开放|披露|表示|称|更新)",
+    ]
+
+    for p in patterns:
+        m = re.search(p, text)
+        if not m:
+            continue
+        try:
+            if len(m.groups()) == 4:
+                y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            else:
+                y, mo, d = now.year, int(m.group(1)), int(m.group(2))
+            dt = datetime(y, mo, d)
+            if datetime(2024, 1, 1) <= dt <= now + timedelta(days=1):
+                return dt
+        except Exception:
+            continue
+
+    return None
+
 def get_news_date_for_display(article: Dict[str, Any]) -> str:
     pub_time = article.get("time")
     if isinstance(pub_time, datetime):
@@ -462,7 +577,10 @@ def is_recent_article(article: Dict[str, Any], days: int = 3) -> bool:
     pub_time = article.get("time")
     if not isinstance(pub_time, datetime):
         return False
-    return datetime.now() - pub_time <= timedelta(days=days)
+    now = now_local()
+    if pub_time > now + timedelta(hours=2):
+        return False
+    return now - pub_time <= timedelta(days=days)
 
 def is_hard_noise(article: Dict[str, Any]) -> bool:
     text = normalize_text(article)
@@ -498,8 +616,10 @@ def is_major_model_platform_event(article: Dict[str, Any]) -> bool:
     if not contains_any(text, MAJOR_EVENT_MARKERS["platform_model"]):
         return False
 
-    if contains_any(text, MINOR_MODEL_NOISE):
-        # 官方源发布的旗舰模型可放行，但普通媒体测评/小版本不放行。
+    is_flagship = contains_any(text, FLAGSHIP_MODEL_KEYWORDS)
+
+    if contains_any(text, MINOR_MODEL_NOISE) and not is_flagship:
+        # 官方源发布的旗舰模型可放行；普通媒体测评/小版本不放行。
         if tier != "official":
             return False
 
@@ -510,8 +630,11 @@ def is_major_model_platform_event(article: Dict[str, Any]) -> bool:
     ]
     has_release = contains_any(text, release_or_rule)
 
-    # 必须是核心实体，或者来自官方源/高信号源；否则很容易变成普通产品稿。
-    return has_release and (entity in CORE_AI_ENTITIES or tier in ["official", "high_signal"])
+    return has_release and (
+        is_flagship
+        or entity in CORE_AI_ENTITIES
+        or tier in ["official", "high_signal"]
+    )
 
 def detect_major_event_type(article: Dict[str, Any]) -> str:
     text = normalize_text(article)
@@ -593,6 +716,8 @@ def source_tier(article: Dict[str, Any]) -> str:
         "deepmind.google", "abc.xyz", "amazon.com", "anthropic.com",
         "aliyun.com", "huawei.com", "spacex.com", "tesla.com",
         "azure.microsoft.com", "aws.amazon.com", "cloud.google.com",
+        "deepseek.com", "api-docs.deepseek.com", "github.com/deepseek-ai",
+        "huggingface.co/deepseek-ai",
         "ec.europa.eu", "commission.europa.eu"
     ]
     high_signal_markers = [
@@ -696,7 +821,7 @@ def fetch_news_from_feed(feed_url: str, days: int = 2) -> List[Dict[str, Any]]:
                 continue
 
             pub_date = datetime(*pub_time[:6])
-            cutoff = datetime.now() - timedelta(days=days)
+            cutoff = now_local() - timedelta(days=days)
             if pub_date < cutoff:
                 continue
 
@@ -846,6 +971,11 @@ def enrich_article_summary(article: Dict[str, Any]) -> Dict[str, Any]:
         if not article.get("summary"):
             article["summary"] = cleaned[:300]
 
+        event_dt = extract_event_date_from_text(f"{article.get('title', '')} {cleaned[:8000]}")
+        if event_dt:
+            article["event_time"] = event_dt
+            article["event_date_source"] = "page_text"
+
         if not isinstance(article.get("time"), datetime):
             dt = parse_datetime_from_any(cleaned[:5000])
             if dt:
@@ -920,8 +1050,8 @@ def calculate_importance_score(article: Dict[str, Any]) -> int:
     return score
 
 def calculate_freshness_score(article: Dict[str, Any]) -> int:
-    now = datetime.now()
-    pub_time = article.get("time")
+    now = now_local()
+    pub_time = article.get("event_time") or article.get("time")
     if not isinstance(pub_time, datetime):
         return 0
 
@@ -940,6 +1070,21 @@ def calculate_freshness_score(article: Dict[str, Any]) -> int:
 # =========================
 # 过滤
 # =========================
+def is_content_marketing_case(article: Dict[str, Any]) -> bool:
+    text = normalize_text(article)
+    domain = urlparse(article.get("link", "")).netloc.lower()
+    source = article.get("source", "").lower()
+
+    is_nvidia_blog = "blogs.nvidia.com" in domain or "nvidia" in source
+    if is_nvidia_blog and contains_any(text, CONTENT_MARKETING_KEYWORDS):
+        if not contains_any(text, HARD_ACTION_KEYWORDS):
+            return True
+
+    return False
+
+def has_valid_event_date(article: Dict[str, Any]) -> bool:
+    return is_valid_brief_date(article)
+
 def hard_filter(article: Dict[str, Any]) -> tuple[bool, str]:
     lane = detect_lane(article)
     text = normalize_text(article)
@@ -955,6 +1100,9 @@ def hard_filter(article: Dict[str, Any]) -> tuple[bool, str]:
     if is_hard_noise(article):
         return False, "hard_noise_token_price_or_market"
 
+    if is_content_marketing_case(article):
+        return False, "official_content_marketing_case"
+
     if contains_any(text, NOISE_KEYWORDS):
         # “模型发布”原来在 NOISE_KEYWORDS 里，会误杀旗舰模型；这里二次放行重大平台事件。
         if not is_major_model_platform_event(article):
@@ -964,16 +1112,14 @@ def hard_filter(article: Dict[str, Any]) -> tuple[bool, str]:
     if article["is_broker"]:
         return False, "broker_report"
 
-    if not contains_any(text, TECH_CONTEXT_MARKERS + ["chatgpt", "claude", "gemini", "sora", "copilot"]):
+    if not contains_any(text, TECH_CONTEXT_MARKERS + ["chatgpt", "claude", "gemini", "sora", "copilot", "deepseek"]):
         return False, "not_ai_tech_context"
 
     if not entity and tier not in ["official", "high_signal"]:
         return False, "no_core_entity_or_reliable_source"
 
-    if not is_recent_article(article, days=3):
-        # 官方 RSS 可以放宽到 7 天，但普通网页没有日期就不能进，避免旧闻伪装成今日新闻。
-        if not (tier == "official" and is_recent_article(article, days=7)):
-            return False, "date_unverified_or_old"
+    if not has_valid_event_date(article):
+        return False, "event_date_old_or_unverified"
 
     allowed_lanes = {
         "policy", "restriction", "infra", "chip_supply", "business",
@@ -997,7 +1143,7 @@ def hard_filter(article: Dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 def is_recently_pushed(article: Dict[str, Any], history: List[Dict[str, Any]], days: int = 5) -> bool:
-    now = datetime.now()
+    now = now_local()
     title = article.get("title", "")
     link = article.get("link", "")
     lane = article.get("lane", detect_lane(article))
@@ -1146,6 +1292,25 @@ def score_event(event: Dict[str, Any]) -> int:
 
     return total
 
+def diversify_selected_events(events: List[Dict[str, Any]], max_events: int):
+    final = []
+    entity_count = {}
+
+    for event in events:
+        entity = event.get("entity") or event["representative"].get("entity") or "unknown"
+
+        if entity != "unknown" and entity_count.get(entity, 0) >= BRIEF_MAX_PER_ENTITY:
+            event["reject_reason"] = "entity_daily_cap"
+            continue
+
+        final.append(event)
+        entity_count[entity] = entity_count.get(entity, 0) + 1
+
+        if len(final) >= max_events:
+            break
+
+    return final
+
 def filter_events(events: List[Dict[str, Any]], max_events: int):
     history = load_json(PUSHED_HISTORY_FILE, [])
     selected = []
@@ -1185,7 +1350,9 @@ def filter_events(events: List[Dict[str, Any]], max_events: int):
         )
     )
 
-    return selected[:max_events], rejected
+    selected = diversify_selected_events(selected, max_events)
+
+    return selected, rejected
 
 # =========================
 # 调试导出
@@ -1483,6 +1650,121 @@ def render_one_news_item(news: Dict[str, Any]) -> str:
     best = force_news_meta_block(best, news_date, news_link)
     return best
 
+
+def is_raw_monitor_item(article: Dict[str, Any]) -> bool:
+    text = normalize_text(article)
+    title = article.get("title", "")
+    entity = detect_entity(article)
+
+    if not has_valid_link(article):
+        return False
+
+    if is_aggregate_title(title):
+        return False
+
+    if contains_any(text, RAW_MONITOR_EXCLUDE_WORDS):
+        return False
+
+    # 原始监测层只看今天/昨天，避免前两天旧闻混入。
+    if not is_valid_brief_date(article):
+        return False
+
+    # 必须是重点主体；如果 detect_entity 未识别，则用文本包含兜底。
+    if entity not in RAW_MONITOR_ENTITIES and not contains_any(text, RAW_MONITOR_ENTITIES):
+        return False
+
+    # 必须有动作词，避免纯科普、案例、宣传稿刷屏。
+    if not contains_any(text, RAW_MONITOR_ACTION_WORDS):
+        return False
+
+    return True
+
+
+def build_raw_monitor_items(articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    items = []
+
+    for a in articles:
+        if not is_raw_monitor_item(a):
+            continue
+
+        a["entity"] = detect_entity(a) or "其他"
+        a["lane"] = detect_lane(a)
+        a["action_tag"] = extract_action_tag(a)
+        a["tier"] = source_tier(a)
+        items.append(a)
+
+    def sort_key(x):
+        tier = x.get("tier", "")
+        tier_score = 2 if tier == "official" else 1 if tier == "high_signal" else 0
+        t = x.get("event_time") or x.get("time")
+        ts = t.timestamp() if isinstance(t, datetime) else 0
+        return (-tier_score, -ts)
+
+    items.sort(key=sort_key)
+
+    final = []
+    entity_count = {}
+
+    for item in items:
+        entity = item.get("entity") or "其他"
+
+        if entity_count.get(entity, 0) >= RAW_MONITOR_MAX_PER_ENTITY:
+            continue
+
+        final.append(item)
+        entity_count[entity] = entity_count.get(entity, 0) + 1
+
+        if len(final) >= RAW_MONITOR_MAX_ITEMS:
+            break
+
+    return final
+
+
+def render_raw_monitor_brief(raw_items: List[Dict[str, Any]]) -> str:
+    today_str = now_local().strftime("%Y年%m月%d日")
+
+    if not raw_items:
+        return (
+            f"🛰 巨头AI原始动态监测 · {today_str}\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"今日暂无符合条件的巨头AI原始动态。"
+        )
+
+    grouped = {}
+    for item in raw_items:
+        entity = item.get("entity") or "其他"
+        grouped.setdefault(entity, []).append(item)
+
+    lines = [
+        f"🛰 巨头AI原始动态监测 · {today_str}",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "说明：以下为官方源/高信号源原始抓取结果，仅做监测，不代表已进入重磅简报。",
+        ""
+    ]
+
+    for entity, items in grouped.items():
+        lines.append(f"【{entity}】")
+        for idx, item in enumerate(items, 1):
+            news_date = get_news_date_for_display(item)
+            title = clean_title_for_brief(item.get("title", ""))
+            source = item.get("source", "")
+            link = get_article_link_for_display(item)
+            event_date = item.get("event_time")
+            event_date_text = ""
+            if isinstance(event_date, datetime) and item.get("event_date_source"):
+                event_date_text = f"事件日期：{event_date.strftime('%Y-%m-%d')}｜"
+
+            lines.append(f"{idx}. {news_date}｜{title}")
+            lines.append(f"{event_date_text}来源：{source}")
+            lines.append(f"链接：{link}")
+            lines.append("")
+
+    lines.append(f"生成时间：{now_local().strftime('%H:%M:%S')}")
+    lines.append("🤖 原始信源自动监测")
+
+    return "\n".join(lines).strip()
+
+
 def render_final_brief_from_selected_events(selected_events: List[Dict[str, Any]]) -> str:
     if not selected_events:
         return "今日无符合标准的重磅事件。"
@@ -1528,7 +1810,7 @@ def send_to_feishu(content: str) -> bool:
 
 def save_push_history(final_brief: str, selected_items: List[Dict[str, Any]] = None):
     history = load_json(PUSHED_HISTORY_FILE, [])
-    now_str = datetime.now().isoformat()
+    now_str = now_local().isoformat()
 
     if selected_items:
         for item in selected_items:
@@ -1553,7 +1835,7 @@ def save_push_history(final_brief: str, selected_items: List[Dict[str, Any]] = N
                 })
 
     trimmed = []
-    now = datetime.now()
+    now = now_local()
     for item in history:
         try:
             t = datetime.fromisoformat(item["time"])
@@ -1569,7 +1851,7 @@ def save_push_history(final_brief: str, selected_items: List[Dict[str, Any]] = N
 # 主流程
 # =========================
 def build_output(final_brief: str) -> str:
-    today_str = datetime.now().strftime("%Y年%m月%d日")
+    today_str = now_local().strftime("%Y年%m月%d日")
 
     feedback_part = ""
     if FEISHU_FEEDBACK_FORM_URL:
@@ -1598,7 +1880,7 @@ def build_output(final_brief: str) -> str:
         f"━━━━━━━━━━━━━━━━━━━━\n\n"
         f"{final_brief}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"生成时间：{datetime.now().strftime('%H:%M:%S')}\n"
+        f"生成时间：{now_local().strftime('%H:%M:%S')}\n"
         f"🤖 智能体自动生成"
         f"{feedback_part}"
         f"{feedback_template}"
@@ -1609,9 +1891,15 @@ def main():
     parser.add_argument("--no-feishu", action="store_true", help="本地调试时不推送飞书")
     parser.add_argument("--max-news", type=int, default=8, help="最多保留多少条候选")
     parser.add_argument("--days", type=int, default=2, help="抓取最近几天新闻")
+    parser.add_argument(
+        "--mode",
+        choices=["raw_monitor", "brief", "both"],
+        default="both",
+        help="运行模式：raw_monitor=只推原始巨头动态；brief=只推AI简报；both=两者都推"
+    )
     args = parser.parse_args()
 
-    log("开始本地调试运行")
+    log(f"开始运行，mode={args.mode}")
 
     all_news: List[Dict[str, Any]] = []
 
@@ -1621,7 +1909,7 @@ def main():
     for source in WEB_SIGNAL_SOURCES:
         all_news.extend(fetch_news_from_web_source(source))
 
-    save_json(RAW_NEWS_FILE, [{**x, "time": safe_time_str(x["time"])} for x in all_news])
+    save_json(RAW_NEWS_FILE, [{**x, "time": safe_time_str(x.get("time"))} for x in all_news])
 
     # 所有网页源都需要补摘要/日期；否则旧闻会被误标成今天，链接也难核验。
     enriched_news: List[Dict[str, Any]] = []
@@ -1629,6 +1917,25 @@ def main():
         if a.get("date_source") == "unknown" or not a.get("summary"):
             a = enrich_article_summary(a)
         enriched_news.append(a)
+
+    # 第一条消息：巨头AI原始动态监测。不调用模型，不写点评。
+    raw_monitor_items = build_raw_monitor_items(enriched_news)
+    raw_monitor_output = render_raw_monitor_brief(raw_monitor_items)
+    save_json(
+        RAW_MONITOR_JSON_FILE,
+        [{**x, "time": safe_time_str(x.get("time")), "event_time": safe_time_str(x.get("event_time"))} for x in raw_monitor_items]
+    )
+    save_text(RAW_MONITOR_FILE, raw_monitor_output)
+
+    if args.mode == "raw_monitor":
+        print("\n" + "=" * 60)
+        print(raw_monitor_output)
+        print("=" * 60 + "\n")
+
+        if not args.no_feishu:
+            send_to_feishu(raw_monitor_output)
+
+        return
 
     clustered_events = cluster_events(enriched_news)
     log(f"事件归并后共 {len(clustered_events)} 个事件簇")
@@ -1681,8 +1988,6 @@ def main():
         if not selected_events:
             selected_events = filtered_events[:args.max_news]
 
-        # 不再保底凑 4 条；没有重磅新闻就输出“今日无符合标准的重磅事件”。
-
         log(f"selected_events 条数: {len(selected_events)}")
         for i, x in enumerate(selected_events, 1):
             log(f"selected_events[{i}]: {x['representative'].get('title', '')}")
@@ -1710,10 +2015,10 @@ def main():
         candidates_pool = []
         rejected_articles = []
 
-    output = build_output(final_brief)
-    save_text(FINAL_BRIEF_FILE, output)
+    brief_output = build_output(final_brief)
+    save_text(FINAL_BRIEF_FILE, brief_output)
 
-    excel_path = Path(CACHE_DIR) / f"news_pool_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    excel_path = Path(CACHE_DIR) / f"news_pool_{now_local().strftime('%Y%m%d_%H%M%S')}.xlsx"
     save_debug_excel(
         excel_path,
         raw_articles=all_news,
@@ -1723,14 +2028,24 @@ def main():
     )
     log(f"新闻池 Excel 已导出: {excel_path}")
 
-    log(f"最终简报已写入: {FINAL_BRIEF_FILE}")
+    if args.mode == "both":
+        print("\n" + "=" * 60)
+        print(raw_monitor_output)
+        print("=" * 60 + "\n")
+
     print("\n" + "=" * 60)
-    print(output)
+    print(brief_output)
     print("=" * 60 + "\n")
 
     if not args.no_feishu:
-        send_to_feishu(output)
-        save_push_history(final_brief, selected_news if selected_news else event_representatives[:args.max_news])
+        if args.mode == "both":
+            send_to_feishu(raw_monitor_output)
+
+        send_to_feishu(brief_output)
+        save_push_history(
+            final_brief,
+            selected_news if selected_news else event_representatives[:args.max_news]
+        )
 
 if __name__ == "__main__":
     main()
