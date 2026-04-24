@@ -1,0 +1,62 @@
+name: ai-news-daily
+
+on:
+  schedule:
+    - cron: "30 23 * * *"  # 北京/新加坡时间每天 07:30：巨头AI原始动态监测
+    - cron: "0 3 * * *"    # 北京/新加坡时间每天 11:00：AI重磅简报
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "运行模式"
+        required: true
+        default: "brief"
+        type: choice
+        options:
+          - raw_monitor
+          - brief
+          - both
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      APP_TIMEZONE: Asia/Shanghai
+      ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+      QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
+      FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+      FEISHU_FEEDBACK_FORM_URL: ${{ secrets.FEISHU_FEEDBACK_FORM_URL }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements_ai_sources.txt ]; then
+            pip install -r requirements_ai_sources.txt
+          else
+            pip install requests feedparser beautifulsoup4 openpyxl
+          fi
+
+      - name: Run raw monitor at 07:30
+        if: github.event_name == 'schedule' && github.event.schedule == '30 23 * * *'
+        run: |
+          python news_brief_local.py --mode raw_monitor --days 2 --max-news 30
+
+      - name: Run brief at 11:00
+        if: github.event_name == 'schedule' && github.event.schedule == '0 3 * * *'
+        run: |
+          python news_brief_local.py --mode brief --days 2 --max-news 6
+
+      - name: Manual run
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python news_brief_local.py --mode ${{ github.event.inputs.mode }} --days 2 --max-news 6
