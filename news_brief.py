@@ -3,7 +3,6 @@
 import os
 import re
 import json
-import hashlib
 import argparse
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -32,7 +31,6 @@ BASE_DIR = Path(__file__).resolve().parent
 CACHE_DIR = BASE_DIR / "debug_output"
 CACHE_DIR.mkdir(exist_ok=True)
 
-TOKEN_HASH_FILE = CACHE_DIR / "token_page_hash.json"
 PUSHED_HISTORY_FILE = CACHE_DIR / "pushed_history.json"
 RAW_NEWS_FILE = CACHE_DIR / "raw_news.json"
 FILTERED_NEWS_FILE = CACHE_DIR / "filtered_news.json"
@@ -112,7 +110,8 @@ IMPORTANT_ENTITIES = [
     "intel", "oracle", "softbank", "tsmc", "samsung",
     "英特尔", "甲骨文", "软银", "台积电", "三星",
     "阿里", "阿里云", "百度", "腾讯", "腾讯云", "华为", "华为云", "字节", "火山引擎",
-    "白宫", "五角大楼", "美国商务部", "bis", "commerce department"
+    "白宫", "五角大楼", "美国商务部", "bis", "commerce department",
+    "欧盟", "欧盟委员会", "欧洲议会", "european commission", "anthropic", "amd", "博通", "broadcom", "bytedance", "字节跳动"
 ]
 
 BIGTECH_CORE_ENTITIES = {
@@ -121,7 +120,8 @@ BIGTECH_CORE_ENTITIES = {
     "intel", "oracle", "softbank", "tsmc", "samsung",
     "英特尔", "甲骨文", "软银", "台积电", "三星",
     "阿里", "阿里云", "百度", "腾讯", "腾讯云", "华为", "华为云", "字节", "火山引擎",
-    "白宫", "五角大楼", "美国商务部", "bis", "commerce department",  "欧盟委员会", "欧洲议会"
+    "白宫", "五角大楼", "美国商务部", "bis", "commerce department",  "欧盟委员会", "欧洲议会",
+    "欧盟", "european commission", "anthropic", "amd", "博通", "broadcom", "bytedance", "字节跳动"
 
 }
 
@@ -139,7 +139,7 @@ LANE_KEYWORDS = {
         "云算力限制", "美国商务部", "白宫", "行政令",
         "restriction", "export control", "sanction", "entity list",
         "screening", "ban", "curb", "executive order", "bis",
-        # === 新增：更具体的地缘技术摩擦词汇 ===
+       
         "先进制程", "光刻机", "eda", "chip 4", "四方联盟", "瓦森纳", "fdpr", "长臂管辖",
         "对华投资限制", "反向CFIUS"
     ],
@@ -148,7 +148,7 @@ LANE_KEYWORDS = {
         "成立事业群", "组织调整", "重组", "整合", "拆分",
         "成立委员会", "技术委员会", 
        "扩产", "扩建", "新建", "开建",
-        "战略合作", "排他性协议", "供应链迁出", "供应链重构", "去风险", "第二供应商"
+        "战略合作", "排他性协议", "供应链迁出", "供应链重构", "去风险", "第二供应商",
         "数据中心", "智算中心", "训练集群", "推理集群", "gpu cluster",
         "ai factory", "cluster", "data center", "infrastructure", "expansion",
         "joint venture", "partnership", "acquisition", "merger"
@@ -186,6 +186,62 @@ NOISE_KEYWORDS = [
     "票房", "哪吒", "泰坦尼克号"
 ]
 
+# 严格剔除：本简报不监测 token / 币价 / 价格页 / 页面变化
+HARD_NOISE_KEYWORDS = [
+    "token价格", "token price", "代币价格", "币价", "币圈", "加密货币",
+    "crypto", "cryptocurrency", "价格页", "计费页", "pricing page",
+    "page changed", "页面内容发生变化", "价格调整", "降价", "涨价",
+    "股价", "盘后", "市值", "财报电话会", "分析师称", "目标价",
+    "榜单", "排名", "日报", "早报", "晚报", "周报", "合集", "盘点"
+]
+
+# 允许进入简报的“重大 AI 新闻”硬标准。
+# 核心思路：宁缺毋滥。没有真实链接、没有日期、没有重大动作的一律不进。
+MAJOR_EVENT_MARKERS = {
+    "policy": [
+        "行政令", "白宫", "美国商务部", "bis", "出口管制", "实体清单",
+        "制裁", "禁令", "投资审查", "反垄断", "监管调查", "ai act",
+        "executive order", "export control", "entity list", "antitrust",
+        "competition", "regulation", "national security"
+    ],
+    "infra": [
+        "数据中心", "智算中心", "训练集群", "推理集群", "gpu cluster",
+        "ai factory", "data center", "supercomputer", "算力", "gpu",
+        "h100", "h200", "b200", "gb200", "rubin", "blackwell",
+        "资本开支", "capex", "电力采购", "供电协议", "核电", "电网"
+    ],
+    "chip_supply": [
+        "ai芯片", "芯片", "gpu", "hbm", "先进封装", "台积电", "tsmc",
+        "三星", "英伟达", "nvidia", "amd", "博通", "broadcom",
+        "供应链", "代工", "产能", "封装", "服务器"
+    ],
+    "platform_model": [
+        "chatgpt", "gpt-", "gpt ", "openai", "claude", "anthropic",
+        "gemini", "deepmind", "sora", "copilot", "llama", "meta ai",
+        "qwen", "通义", "deepseek", "kimi", "文心", "智能体", "agent",
+        "api", "开发者平台", "平台", "操作系统"
+    ],
+    "business": [
+        "收购", "并购", "acquisition", "merger", "投资", "战略合作",
+        "joint venture", "partnership", "重组", "组织调整", "架构调整",
+        "裁员", "成立事业群", "成立实验室", "签署协议", "订单", "采购"
+    ],
+}
+
+MINOR_MODEL_NOISE = [
+    "小版本", "能力增强", "编程能力增强", "推理能力增强", "多模态升级",
+    "benchmark", "测评", "评测", "demo", "演示", "preview", "beta",
+    "开源项目", "论文", "arxiv", "教程", "提示词", "插件"
+]
+
+CORE_AI_ENTITIES = set(BIGTECH_CORE_ENTITIES) | {
+    "amd", "broadcom", "博通", "字节跳动", "bytedance",
+    "欧盟", "eu", "european commission", "英国", "uk", "cma",
+    "中国工信部", "工信部", "国家发改委", "网信办"
+}
+
+
+
 TECH_CONTEXT_MARKERS = [
     "ai", "人工智能", "大模型", "模型", "算力", "数据中心", "智算中心",
     "gpu", "tpu", "npu", "hbm", "芯片", "半导体", "服务器",
@@ -213,9 +269,8 @@ AGGREGATE_TITLE_PATTERNS = [
     "早报", "日报", "晚报", "周报", "观察", "速览", "汇总", "盘点", "合集"
 ]
 
-TOKEN_WATCHLIST = []
-MIN_PUBLISH_COUNT = 4
-MAX_PUBLISH_COUNT = 8
+MIN_PUBLISH_COUNT = 0
+MAX_PUBLISH_COUNT = 6
 
 MODELS = {
     "zhipu": {
@@ -358,10 +413,132 @@ def titles_similar(t1: str, t2: str, threshold: float = 0.6) -> bool:
     return SequenceMatcher(None, t1_clean, t2_clean).ratio() >= threshold
 
 
+def parse_datetime_from_any(text: str):
+    """从网页标题/正文片段里提取发布时间；提取不到就返回 None，避免把旧新闻伪装成今天。"""
+    if not text:
+        return None
+
+    now = datetime.now()
+
+    patterns = [
+        r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})[日]?\s*(\d{1,2}:\d{2})?",
+        r"(\d{1,2})[-/.月](\d{1,2})[日]?\s*(\d{1,2}:\d{2})?",
+    ]
+
+    for p in patterns:
+        m = re.search(p, text)
+        if not m:
+            continue
+        try:
+            if len(m.groups()) == 4 and len(m.group(1)) == 4:
+                y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                hm = m.group(4) or "00:00"
+            else:
+                y, mo, d = now.year, int(m.group(1)), int(m.group(2))
+                hm = m.group(3) or "00:00"
+            hh, mm = [int(x) for x in hm.split(":")]
+            dt = datetime(y, mo, d, hh, mm)
+            # 避免抓到页面里很久以前的无关日期
+            if datetime(2020, 1, 1) <= dt <= now + timedelta(days=1):
+                return dt
+        except Exception:
+            continue
+
+    return None
+
+def get_news_date_for_display(article: Dict[str, Any]) -> str:
+    pub_time = article.get("time")
+    if isinstance(pub_time, datetime):
+        return pub_time.strftime("%Y-%m-%d %H:%M")
+    if isinstance(pub_time, str) and pub_time and pub_time not in ["None", ""]:
+        return pub_time[:16].replace("T", " ")
+    return "页面未提供日期"
+
+def has_valid_link(article: Dict[str, Any]) -> bool:
+    link = str(article.get("link", "")).strip()
+    return link.startswith("http://") or link.startswith("https://")
+
+def is_recent_article(article: Dict[str, Any], days: int = 3) -> bool:
+    pub_time = article.get("time")
+    if not isinstance(pub_time, datetime):
+        return False
+    return datetime.now() - pub_time <= timedelta(days=days)
+
+def is_hard_noise(article: Dict[str, Any]) -> bool:
+    text = normalize_text(article)
+    title = str(article.get("title", "")).lower()
+
+    if contains_any(text, HARD_NOISE_KEYWORDS):
+        return True
+
+    # 只过滤“token价格/币价”，不误伤 AI 推理 token、Token 出海等产业表述。
+    token_price_patterns = [
+        r"token.{0,8}(价格|报价|涨|跌|行情)",
+        r"(价格|报价|行情).{0,8}token",
+        r"(coin|crypto|币价|代币)"
+    ]
+    if any(re.search(p, text, re.I) for p in token_price_patterns):
+        return True
+
+    if is_page_change_noise(text):
+        return True
+
+    # 过滤纯股价和资本市场尾巴，不把“盘后涨跌”当重大新闻。
+    market_tail = ["股价", "盘后", "目标价", "市值蒸发", "市值突破", "大涨", "大跌"]
+    if contains_any(title, market_tail) and not contains_any(text, ["收购", "并购", "订单", "资本开支", "数据中心", "出口管制"]):
+        return True
+
+    return False
+
+def is_major_model_platform_event(article: Dict[str, Any]) -> bool:
+    text = normalize_text(article)
+    entity = detect_entity(article)
+    tier = source_tier(article)
+
+    if not contains_any(text, MAJOR_EVENT_MARKERS["platform_model"]):
+        return False
+
+    if contains_any(text, MINOR_MODEL_NOISE):
+        # 官方源发布的旗舰模型可放行，但普通媒体测评/小版本不放行。
+        if tier != "official":
+            return False
+
+    release_or_rule = [
+        "发布", "推出", "上线", "开放", "接入", "集成", "升级为", "全面开放",
+        "launch", "launches", "launched", "release", "released", "unveil", "roll out",
+        "api", "订阅", "平台规则", "开发者", "enterprise", "agent", "智能体"
+    ]
+    has_release = contains_any(text, release_or_rule)
+
+    # 必须是核心实体，或者来自官方源/高信号源；否则很容易变成普通产品稿。
+    return has_release and (entity in CORE_AI_ENTITIES or tier in ["official", "high_signal"])
+
+def detect_major_event_type(article: Dict[str, Any]) -> str:
+    text = normalize_text(article)
+
+    if contains_any(text, MAJOR_EVENT_MARKERS["policy"]):
+        return "policy"
+    if contains_any(text, MAJOR_EVENT_MARKERS["infra"]):
+        return "infra"
+    if contains_any(text, MAJOR_EVENT_MARKERS["chip_supply"]):
+        return "chip_supply"
+    if contains_any(text, MAJOR_EVENT_MARKERS["business"]):
+        return "business"
+    if is_major_model_platform_event(article):
+        return "model_platform"
+    return "noise"
+
+
+
 # =========================
 # 识别逻辑
 # =========================
 def detect_lane(article: Dict[str, Any]) -> str:
+    # 先按“重大事件类型”判定，避免所有模型/平台新闻都被打成 noise。
+    major_type = detect_major_event_type(article)
+    if major_type != "noise":
+        return major_type
+
     text = normalize_text(article)
     for lane, kws in LANE_KEYWORDS.items():
         if contains_any(text, kws):
@@ -370,8 +547,12 @@ def detect_lane(article: Dict[str, Any]) -> str:
 
 def detect_entity(article: Dict[str, Any]) -> str:
     text = normalize_text(article)
-    for entity in IMPORTANT_ENTITIES:
-        if entity.lower() in text:
+    # 优先长词，避免 “ai/meta”等短词误命中
+    for entity in sorted(IMPORTANT_ENTITIES, key=len, reverse=True):
+        e = entity.lower()
+        if not e:
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(e)}(?![a-z0-9])", text, re.I) or e in text:
             return entity
     return ""
 
@@ -379,15 +560,18 @@ def detect_geo(article: Dict[str, Any]) -> str:
     text = normalize_text(article)
 
     us_markers = [
-        "u.s.", "us ", "white house", "pentagon", "bis",
+        "u.s.", "us ", "united states", "white house", "pentagon", "bis",
         "commerce department", "美国", "白宫", "五角大楼", "美国商务部"
     ]
+    eu_markers = ["欧盟", "欧洲议会", "欧盟委员会", "eu ", "european commission", "brussels"]
     china_markers = [
-        "中国", "china", "阿里", "腾讯", "华为", "百度", "字节"
+        "中国", "china", "阿里", "腾讯", "华为", "百度", "字节", "工信部", "网信办"
     ]
 
     if contains_any(text, us_markers):
         return "US"
+    if contains_any(text, eu_markers):
+        return "EU"
     if contains_any(text, china_markers):
         return "China"
     return "Other"
@@ -404,19 +588,25 @@ def source_tier(article: Dict[str, Any]) -> str:
             pass
 
     official_markers = [
-        "whitehouse.gov", "openai.com", "microsoft.com",
-        "meta.com", "nvidia.com", "google.com", "abc.xyz", "amazon.com",
-        "anthropic.com", "aliyun.com", "huawei.com", "spacex.com",
-        "azure.microsoft.com", "aws.amazon.com", "cloud.google.com"
+        "whitehouse.gov", "commerce.gov", "bis.gov", "ftc.gov", "justice.gov",
+        "openai.com", "microsoft.com", "meta.com", "nvidia.com", "google.com",
+        "deepmind.google", "abc.xyz", "amazon.com", "anthropic.com",
+        "aliyun.com", "huawei.com", "spacex.com", "tesla.com",
+        "azure.microsoft.com", "aws.amazon.com", "cloud.google.com",
+        "ec.europa.eu", "commission.europa.eu"
     ]
     high_signal_markers = [
-        "cls.cn", "wallstreetcn.com", "caixin.com",
-        "chinastarmarket.cn", "ithome.com"
+        "cls.cn", "wallstreetcn.com", "caixin.com", "chinastarmarket.cn",
+        "ithome.com", "latepost.com", "jiqizhixin.com", "qbitai.com",
+        "thepaper.cn", "jiemian.com", "huxiu.com", "c114.com.cn"
     ]
 
     if any(x in domain for x in official_markers):
         return "official"
-    if any(x in domain for x in high_signal_markers) or source in ["财联社ai", "科创板日报ai", "财新科技", "it之家ai"]:
+    if any(x in domain for x in high_signal_markers) or source in [
+        "财联社ai", "科创板日报ai", "财新科技", "it之家ai", "晚点latepost",
+        "机器之心", "量子位", "澎湃新闻-科技", "界面新闻-科技"
+    ]:
         return "high_signal"
     return "general"
 
@@ -500,7 +690,7 @@ def fetch_news_from_feed(feed_url: str, days: int = 2) -> List[Dict[str, Any]]:
         feed = feedparser.parse(resp.content)
         articles = []
 
-        for entry in feed.entries[:30]:
+        for entry in feed.entries[:40]:
             pub_time = entry.get("published_parsed") or entry.get("updated_parsed")
             if not pub_time:
                 continue
@@ -523,6 +713,7 @@ def fetch_news_from_feed(feed_url: str, days: int = 2) -> List[Dict[str, Any]]:
                 "link": link,
                 "source": urlparse(feed_url).netloc,
                 "time": pub_date,
+                "date_source": "rss",
                 "score": 0
             })
 
@@ -569,6 +760,8 @@ def fetch_news_from_web_source(source: Dict[str, Any]) -> List[Dict[str, Any]]:
         raw_candidates = extract_title_candidates(soup, source["name"])
         articles = []
 
+        source_domain = urlparse(source["url"]).netloc.lower()
+
         for title, href in raw_candidates:
             title = re.sub(r"\s+", " ", title).strip()
             if len(title) < 8:
@@ -578,10 +771,12 @@ def fetch_news_from_web_source(source: Dict[str, Any]) -> List[Dict[str, Any]]:
                 continue
 
             full_url = urljoin(source["url"], href)
+            article_domain = urlparse(full_url).netloc.lower()
 
             bad_title_patterns = [
                 "登录", "注册", "首页", "更多", "下一页", "专题", "广告",
-                "评论", "打开app", "查看全文", "app下载", "返回顶部"
+                "评论", "打开app", "查看全文", "app下载", "返回顶部",
+                "联系我们", "关于我们", "隐私政策"
             ]
             if any(x in title.lower() for x in bad_title_patterns):
                 continue
@@ -592,18 +787,21 @@ def fetch_news_from_web_source(source: Dict[str, Any]) -> List[Dict[str, Any]]:
             if is_aggregate_title(title):
                 continue
 
-            source_domain = urlparse(source["url"]).netloc
-            article_domain = urlparse(full_url).netloc
+            # 防止抓到站外广告、频道页、列表页。
             if article_domain and source_domain not in article_domain:
                 if source_domain.split(":")[0] not in article_domain:
                     continue
+
+            # 先从标题或 URL 中试探日期；提取不到不要伪造为 today。
+            guessed_time = parse_datetime_from_any(title + " " + full_url)
 
             articles.append({
                 "title": title,
                 "summary": "",
                 "link": full_url,
                 "source": source["name"],
-                "time": datetime.now(),
+                "time": guessed_time,
+                "date_source": "title_or_url" if guessed_time else "unknown",
                 "score": 0
             })
 
@@ -633,19 +831,28 @@ def fetch_page_text(url: str) -> str:
     return ""
 
 def enrich_article_summary(article: Dict[str, Any]) -> Dict[str, Any]:
-    if article.get("summary"):
-        return article
-
     link = article.get("link", "")
     if not link:
+        return article
+
+    # RSS 已有摘要时不强制抓全文，但如果没有日期，仍尝试从页面补日期。
+    need_fetch = (not article.get("summary")) or not isinstance(article.get("time"), datetime)
+    if not need_fetch:
         return article
 
     text = fetch_page_text(link)
     if text:
         cleaned = re.sub(r"\s+", " ", text)
-        article["summary"] = cleaned[:220]
-    return article
+        if not article.get("summary"):
+            article["summary"] = cleaned[:300]
 
+        if not isinstance(article.get("time"), datetime):
+            dt = parse_datetime_from_any(cleaned[:5000])
+            if dt:
+                article["time"] = dt
+                article["date_source"] = "page"
+
+    return article
 
 # =========================
 # 打分
@@ -658,61 +865,75 @@ def calculate_importance_score(article: Dict[str, Any]) -> int:
     tier = source_tier(article)
 
     score = 0
-    lane_scores = {
-        "restriction": 16,
-        "business_action": 14,
-        "platform_rule": 12,
-        "security": 11,
-        "noise": -20,
-    }
-    score += lane_scores.get(lane, -10)
 
-    if entity:
-        score += 6
+    lane_scores = {
+        "policy": 30,
+        "restriction": 32,
+        "infra": 30,
+        "chip_supply": 28,
+        "business": 24,
+        "business_action": 24,
+        "platform_rule": 22,
+        "model_platform": 22,
+        "security": 20,
+        "noise": -40,
+    }
+    score += lane_scores.get(lane, -20)
+
+    if entity in CORE_AI_ENTITIES:
+        score += 8
+    elif entity:
+        score += 4
 
     if geo == "US":
         score += 4
+    elif geo == "EU":
+        score += 3
     elif geo == "China":
         score += 2
 
-    strong_markers = [
-       "数据中心", "智算中心",
-        "训练集群", "推理集群", "成立事业群", "组织调整", "架构调整","重组", "整合",
-        "出口管制", "实体清单", "禁令", "审查", "行政令", "第三方工具",
-        "燃料电池电力", "供电协议", "电力采购",
-        "收购","加购","采购","架构调整","算力订单","战略合作"
-    ]
-    weak_markers = [
-        "发布", "推出", "升级", "增强", "新模型", "版本", "preview", "beta",
-    ]
+    if tier == "official":
+        score += 8
+    elif tier == "high_signal":
+        score += 4
+    else:
+        score -= 4
+
+    strong_markers = []
+    for xs in MAJOR_EVENT_MARKERS.values():
+        strong_markers.extend(xs)
 
     if contains_any(text, strong_markers):
         score += 8
-    if contains_any(text, weak_markers):
-        score -= 8
 
-    if tier == "official":
-        score += 4
-    elif tier == "high_signal":
-        score += 2
+    # 旗舰模型/平台可以进，但普通模型更新必须降权。
+    if contains_any(text, MINOR_MODEL_NOISE) and tier != "official":
+        score -= 18
 
-    if is_page_change_noise(text):
-        score -= 30
-    if is_model_update_noise(text):
-        score -= 30
+    if is_hard_noise(article):
+        score -= 60
+    if not has_valid_link(article):
+        score -= 40
+    if not is_recent_article(article, days=3):
+        score -= 12
 
     return score
 
 def calculate_freshness_score(article: Dict[str, Any]) -> int:
     now = datetime.now()
-    pub_time = article.get("time", now)
+    pub_time = article.get("time")
+    if not isinstance(pub_time, datetime):
+        return 0
+
     delta = now - pub_time
 
     if delta <= timedelta(hours=6):
-        return 3
+        return 6
     if delta <= timedelta(hours=24):
-        return 2
+        return 4
     if delta <= timedelta(hours=48):
+        return 2
+    if delta <= timedelta(hours=72):
         return 1
     return 0
 
@@ -721,63 +942,59 @@ def calculate_freshness_score(article: Dict[str, Any]) -> int:
 # =========================
 def hard_filter(article: Dict[str, Any]) -> tuple[bool, str]:
     lane = detect_lane(article)
-    geo = detect_geo(article)
     text = normalize_text(article)
     entity = detect_entity(article)
+    tier = source_tier(article)
 
-    if not contains_any(text, TECH_CONTEXT_MARKERS):
-        if not (
-            entity and lane in ["restriction", "business_action", "platform_rule", "security"]
-        ):
-            return False, "not_ai_tech_context"
+    if not has_valid_link(article):
+        return False, "invalid_link"
+
+    if is_aggregate_title(article.get("title", "")):
+        return False, "aggregate_title"
+
+    if is_hard_noise(article):
+        return False, "hard_noise_token_price_or_market"
 
     if contains_any(text, NOISE_KEYWORDS):
-        return False, "noise_keywords"
-
-    if is_page_change_noise(text):
-        return False, "page_change_noise"
-
-    if is_model_update_noise(text):
-        return False, "model_update_noise"
+        # “模型发布”原来在 NOISE_KEYWORDS 里，会误杀旗舰模型；这里二次放行重大平台事件。
+        if not is_major_model_platform_event(article):
+            return False, "noise_keywords"
 
     article["is_broker"] = contains_any(text, BROKER_KEYWORDS)
-
     if article["is_broker"]:
         return False, "broker_report"
 
-    if not entity:
-        return False, "no_core_entity"
+    if not contains_any(text, TECH_CONTEXT_MARKERS + ["chatgpt", "claude", "gemini", "sora", "copilot"]):
+        return False, "not_ai_tech_context"
 
-    if lane == "restriction":
-        if geo != "US":
-            return False, "not_us_policy"
-        if not contains_any(text, ["中国", "china", "对华"]):
-            return False, "not_china_related"
-        return True, ""
+    if not entity and tier not in ["official", "high_signal"]:
+        return False, "no_core_entity_or_reliable_source"
 
-    if lane in ["business_action", "platform_rule", "security"]:
-        if entity not in BIGTECH_CORE_ENTITIES:
-            return False, "entity_not_core_bigtech"
+    if not is_recent_article(article, days=3):
+        # 官方 RSS 可以放宽到 7 天，但普通网页没有日期就不能进，避免旧闻伪装成今日新闻。
+        if not (tier == "official" and is_recent_article(article, days=7)):
+            return False, "date_unverified_or_old"
 
-        if lane == "security":
-            personal_incident_words = ["谋杀未遂", "纵火未遂", "遇袭", "住宅遇袭", "嫌疑人被控"]
-            if contains_any(text, personal_incident_words):
-                return False, "personal_security_incident"
+    allowed_lanes = {
+        "policy", "restriction", "infra", "chip_supply", "business",
+        "business_action", "platform_rule", "model_platform", "security"
+    }
+    if lane not in allowed_lanes:
+        return False, "lane_not_major_ai_news"
 
-        action_words = [
-           "数据中心", "智算中心",
-            "训练集群", "推理集群", "成立事业群", "成立委员会", "技术委员会",
-            "组织调整", "高管调整",
-            "裁员", "扩建", "新建", "开建",
-            "订阅规则", "调用限制", "第三方工具", "第三方接入",
-            "燃料电池电力", "供电协议", "电力采购"
-        ]
+    # 企业动作必须有真实动作词，不能只是观点、预测、榜单。
+    if lane in ["business", "business_action", "infra", "chip_supply", "platform_rule", "security"]:
+        action_words = []
+        for xs in MAJOR_EVENT_MARKERS.values():
+            action_words.extend(xs)
         if not contains_any(text, action_words):
-            return False, "not_real_business_action"
+            return False, "not_real_action"
 
-        return True, ""
+    # 模型平台事件只放行核心玩家/官方/高信号源，避免普通小模型更新。
+    if lane == "model_platform" and not is_major_model_platform_event(article):
+        return False, "minor_model_update"
 
-    return False, "lane_not_allowed"
+    return True, ""
 
 def is_recently_pushed(article: Dict[str, Any], history: List[Dict[str, Any]], days: int = 5) -> bool:
     now = datetime.now()
@@ -840,7 +1057,7 @@ def cluster_events(articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 cluster["items"].append(article)
                 cluster["sources"].add(article.get("source", ""))
                 cluster["links"].add(article.get("link", ""))
-                cluster["latest_time"] = max(cluster["latest_time"], article.get("time", datetime.now()))
+                cluster["latest_time"] = max(cluster["latest_time"] if isinstance(cluster["latest_time"], datetime) else datetime.min, article.get("time") if isinstance(article.get("time"), datetime) else datetime.min)
 
                 current_rep = cluster["representative"]
                 current_score = 0
@@ -876,7 +1093,7 @@ def cluster_events(articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "items": [article],
                 "sources": {article.get("source", "")},
                 "links": {article.get("link", "")},
-                "latest_time": article.get("time", datetime.now()),
+                "latest_time": article.get("time") if isinstance(article.get("time"), datetime) else datetime.min,
                 "representative": article
             })
 
@@ -904,13 +1121,15 @@ def score_event(event: Dict[str, Any]) -> int:
     if source_count >= 4:
         consensus_score += 2
     if has_official:
-        consensus_score += 2
+        consensus_score += 3
     elif has_high_signal:
         consensus_score += 1
 
     noise_penalty = 0
     if is_aggregate_title(rep.get("title", "")):
-        noise_penalty += 3
+        noise_penalty += 6
+    if is_hard_noise(rep):
+        noise_penalty += 20
 
     total = importance * 10 + consensus_score * 5 + freshness - noise_penalty
 
@@ -919,6 +1138,11 @@ def score_event(event: Dict[str, Any]) -> int:
     event["consensus_score"] = consensus_score
     event["source_count"] = source_count
     event["score"] = total
+
+    # 写回代表新闻，供模型挑选和 Excel 调试使用。
+    rep["importance_score"] = importance
+    rep["freshness_score"] = freshness
+    rep["score"] = total
 
     return total
 
@@ -943,20 +1167,11 @@ def filter_events(events: List[Dict[str, Any]], max_events: int):
 
         score_event(event)
 
-        if event["importance_score"] < 12:
-            event["reject_reason"] = "low_importance"
+        # 宁缺毋滥：低于重大新闻阈值就不凑数。
+        if event["importance_score"] < 28:
+            event["reject_reason"] = "below_major_threshold"
             rejected.append(event)
             continue
-
-        is_official_or_high_signal = any(
-            source_tier(x) in ["official", "high_signal"] for x in event["items"]
-        )
-
-        if event["importance_score"] < 12:
-            if not (event["importance_score"] >= 10 and is_official_or_high_signal):
-                event["reject_reason"] = "low_importance"
-                rejected.append(event)
-                continue
 
         selected.append(event)
 
@@ -966,12 +1181,11 @@ def filter_events(events: List[Dict[str, Any]], max_events: int):
             -x["importance_score"],
             -x["consensus_score"],
             -x["freshness_score"],
-            -x["latest_time"].timestamp()
+            -x["latest_time"].timestamp() if isinstance(x.get("latest_time"), datetime) else 0
         )
     )
 
     return selected[:max_events], rejected
-
 
 # =========================
 # 调试导出
@@ -1087,39 +1301,47 @@ def multi_model_generate(prompt: str) -> Dict[str, str]:
     return results
 
 def pick_candidate_ids(news_list: List[Dict[str, Any]]) -> List[int]:
+    # 模型不可用时，不再机械选择前 4/8 条，只选择已经过硬阈值的候选。
+    fallback_ids = [
+        i for i, news in enumerate(news_list, 1)
+        if news.get("importance_score", calculate_importance_score(news)) >= 28
+    ][:MAX_PUBLISH_COUNT]
+
     if not ZHIPU_API_KEY:
-        return list(range(1, min(len(news_list), 5) + 1))
+        return fallback_ids
 
     news_text = ""
     for i, news in enumerate(news_list, 1):
         news_date = get_news_date_for_display(news)
         news_link = get_article_link_for_display(news)
-        
+
         news_text += (
             f"{i}. 标题：{news['title']}\n"
             f"   新闻日期：{news_date}\n"
             f"   原始链接：{news_link}\n"
-            f"   摘要：{news['summary'][:200]}\n"
+            f"   摘要：{news.get('summary','')[:240]}\n"
             f"   标签：lane={news.get('lane','')} geo={news.get('geo','')} entity={news.get('entity','')} "
-            f"importance={news.get('importance_score',0)} freshness={news.get('freshness_score',0)}\n\n"
+            f"importance={news.get('importance_score',0)} freshness={news.get('freshness_score',0)} tier={news.get('tier','')}\n\n"
         )
 
-    prompt = f"""你是科技巨头商业情报编辑。请从下面候选新闻中选择最值得写入简报的条目。
-            原则：
-            1. 重要性优先于时效性
-            2. 只保留“科技巨头重大商业动作”和“美国对华重大政策”
-            3. 不要选择模型更新、普通产品发布、价格页变化、国内AI政策
-            4. 不要新增候选列表之外的任何新闻
-            5. 只返回编号，按重要性排序
-            6. 优先保留新闻日期明确、原始链接明确的条目；若链接待核验，应显著降低优先级
+    prompt = f"""你是AI重大新闻简报编辑。请从下面候选新闻中选择真正值得写入简报的条目。
 
-            候选新闻：
-            {news_text}
+硬性标准：
+1. 只选 AI 相关重大新闻：重大政策监管、巨头算力/芯片/数据中心/资本开支、核心模型或平台重大更新、并购/战略合作/组织调整。
+2. 不要 token 价格、币价、价格页变化、页面变化、股价市值、券商研报、榜单、普通测评、小版本模型更新。
+3. 宁缺毋滥：如果没有重磅新闻，可以返回 []，不要为了凑数量选择普通新闻。
+4. 必须来自候选列表，不得新增新闻。
+5. 优先选择日期明确、原始链接明确、来源可靠的条目。
+6. 最多选择 {MAX_PUBLISH_COUNT} 条，按重要性排序。
 
-            输出格式要求：
-            只输出编号列表，JSON格式，例如：
-            [1, 3, 5]
-            """
+候选新闻：
+{news_text}
+
+只输出 JSON 编号数组，例如：
+[1, 3]
+如果没有合格项，输出：
+[]
+"""
 
     headers = {"Authorization": f"Bearer {ZHIPU_API_KEY}", "Content-Type": "application/json"}
     payload = {
@@ -1133,7 +1355,7 @@ def pick_candidate_ids(news_list: List[Dict[str, Any]]) -> List[int]:
         resp = requests.post(ZHIPU_API_URL, json=payload, headers=headers, timeout=60)
         if resp.status_code == 200:
             content = resp.json()["choices"][0]["message"]["content"].strip()
-            match = re.search(r"\[[\d,\s]+\]", content)
+            match = re.search(r"\[[\d,\s]*\]", content)
             if match:
                 ids = json.loads(match.group(0))
                 ids = [i for i in ids if isinstance(i, int) and 1 <= i <= len(news_list)]
@@ -1141,8 +1363,7 @@ def pick_candidate_ids(news_list: List[Dict[str, Any]]) -> List[int]:
     except Exception as e:
         log(f"pick_candidate_ids 失败: {e}")
 
-    return list(range(1, min(len(news_list), MAX_PUBLISH_COUNT) + 1))
-
+    return fallback_ids
 
 # =========================
 # 成稿
@@ -1229,7 +1450,7 @@ def render_one_news_item(news: Dict[str, Any]) -> str:
 8. 不要写成政策评论，除非该新闻本身就是美国对华政策。
 9. 不要使用空泛表述，如：有助于提升竞争力、具有积极影响、体现了市场信心、反映了广泛关注。
 10. 如果这条新闻明显是旧闻、重复话题、宏观评论、榜单/排名、社会新闻，请尽量压缩表达，不要拔高。
-11. 不能出现以前/过时的题目，只能选择当天24小时内的新闻事件。
+11. 不能出现以前/过时的题目，只能选择近72小时内且日期明确的新闻事件。
 12. 必须单独输出“日期：”和“链接：”字段，不能把它们藏进内容里。
 13. “链接：”字段必须原样使用给定原始链接，不得改写、缩写、替换成来源名。
 14. 如果链接为空或不可用，必须输出“链接：链接待核验”，不得编造链接。
@@ -1402,11 +1623,10 @@ def main():
 
     save_json(RAW_NEWS_FILE, [{**x, "time": safe_time_str(x["time"])} for x in all_news])
 
-    web_sources_need_enrich = {"财新科技", "财联社AI", "科创板日报AI", "IT之家AI"}
-
+    # 所有网页源都需要补摘要/日期；否则旧闻会被误标成今天，链接也难核验。
     enriched_news: List[Dict[str, Any]] = []
     for a in all_news:
-        if a.get("source") in web_sources_need_enrich:
+        if a.get("date_source") == "unknown" or not a.get("summary"):
             a = enrich_article_summary(a)
         enriched_news.append(a)
 
@@ -1461,15 +1681,7 @@ def main():
         if not selected_events:
             selected_events = filtered_events[:args.max_news]
 
-        # 保底至少 4 条
-        if len(selected_events) < 4:
-            seen_event_keys = {x["event_key"] for x in selected_events}
-            for event in filtered_events:
-                if event["event_key"] not in seen_event_keys:
-                    selected_events.append(event)
-                    seen_event_keys.add(event["event_key"])
-                if len(selected_events) >= min(4, len(filtered_events)):
-                    break
+        # 不再保底凑 4 条；没有重磅新闻就输出“今日无符合标准的重磅事件”。
 
         log(f"selected_events 条数: {len(selected_events)}")
         for i, x in enumerate(selected_events, 1):
