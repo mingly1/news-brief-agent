@@ -59,4 +59,4 @@ jobs:
       - name: Manual run
         if: github.event_name == 'workflow_dispatch'
         run: |
-          python news_brief_local.py --mode ${{ github.event.inputs.mode }} --days 2 --max-news 6
+          python news_brief.py --mode ${{ github.event.inputs.mode }} --days 2 --max-news 6
