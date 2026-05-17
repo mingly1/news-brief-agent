@@ -2,7 +2,7 @@ name: ai-news-daily
 
 on:
   schedule:
-    - cron: "30 23 * * *"  # 北京/新加坡时间每天 07:30：巨头AI原始动态监测
+    # - cron: "30 23 * * *"  # 北京/新加坡时间每天 07:30：巨头AI原始动态监测
     - cron: "0 3 * * *"    # 北京/新加坡时间每天 11:00：AI重磅简报
   workflow_dispatch:
     inputs:
@@ -46,10 +46,10 @@ jobs:
             pip install requests feedparser beautifulsoup4 openpyxl
           fi
 
-      - name: Run raw monitor at 07:30
-        if: github.event_name == 'schedule' && github.event.schedule == '30 23 * * *'
-        run: |
-          python news_brief.py --mode raw_monitor --days 2 --max-news 30
+      # - name: Run raw monitor at 07:30
+      #   if: github.event_name == 'schedule' && github.event.schedule == '30 23 * * *'
+      #   run: |
+      #     python news_brief.py --mode raw_monitor --days 2 --max-news 30
       
       - name: Run brief at 11:00
         if: github.event_name == 'schedule' && github.event.schedule == '0 3 * * *'
