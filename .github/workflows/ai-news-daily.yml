@@ -2,14 +2,13 @@ name: ai-news-daily
 
 on:
   schedule:
-    # - cron: "30 23 * * *"  # 北京/新加坡时间每天 07:30：巨头AI原始动态监测
-    - cron: "0 3 * * *"    # 北京/新加坡时间每天 11:00：AI重磅简报
+    - cron: "0 3 * * *"    # 北京/新加坡时间每天 11:00
   workflow_dispatch:
     inputs:
       mode:
         description: "运行模式"
         required: true
-        default: "brief"
+        default: "both"
         type: choice
         options:
           - raw_monitor
@@ -28,6 +27,11 @@ jobs:
       FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
       FEISHU_FEEDBACK_FORM_URL: ${{ secrets.FEISHU_FEEDBACK_FORM_URL }}
 
+      FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+      FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+      FEISHU_BITABLE_APP_TOKEN: ${{ secrets.FEISHU_BITABLE_APP_TOKEN }}
+      FEISHU_BITABLE_TABLE_ID: ${{ secrets.FEISHU_BITABLE_TABLE_ID }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,26 +41,40 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Create runtime folders
+        run: |
+          mkdir -p debug_output
+          mkdir -p memory
+          mkdir -p templates
+          touch memory/leader_feedback_log.jsonl
+          if [ ! -f memory/style_memory.json ]; then
+            echo '{}' > memory/style_memory.json
+          fi
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements_ai_sources.txt ]; then
             pip install -r requirements_ai_sources.txt
+          elif [ -f requirements.txt ]; then
+            pip install -r requirements.txt
           else
             pip install requests feedparser beautifulsoup4 openpyxl
           fi
 
-      # - name: Run raw monitor at 07:30
-      #   if: github.event_name == 'schedule' && github.event.schedule == '30 23 * * *'
-      #   run: |
-      #     python news_brief.py --mode raw_monitor --days 2 --max-news 30
-      
-      - name: Run brief at 11:00
-        if: github.event_name == 'schedule' && github.event.schedule == '0 3 * * *'
+      - name: Run AI news pipeline
+        if: github.event_name == 'schedule'
         run: |
-          python news_brief.py --mode brief --days 2 --max-news 6
-      
+          python news_brief.py --mode both --days 2 --max-news 6
+
       - name: Manual run
         if: github.event_name == 'workflow_dispatch'
         run: |
           python news_brief.py --mode ${{ github.event.inputs.mode }} --days 2 --max-news 6
+
+      - name: Upload debug outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-news-debug
+          path: |
+            debug_output/**
