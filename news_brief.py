@@ -47,6 +47,12 @@ QWEN_API_KEY = os.getenv("QWEN_API_KEY", "")
 FEISHU_WEBHOOK = os.getenv("FEISHU_WEBHOOK", "")
 FEISHU_FEEDBACK_FORM_URL = os.getenv("FEISHU_FEEDBACK_FORM_URL", "")
 
+FEISHU_APP_ID = os.getenv("FEISHU_APP_ID", "")
+FEISHU_APP_SECRET = os.getenv("FEISHU_APP_SECRET", "")
+FEISHU_BITABLE_APP_TOKEN = os.getenv("FEISHU_BITABLE_APP_TOKEN", "")
+FEISHU_BITABLE_TABLE_ID = os.getenv("FEISHU_BITABLE_TABLE_ID", "")
+
+
 APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Shanghai")
 APP_TZ = ZoneInfo(APP_TIMEZONE)
 
@@ -1801,6 +1807,151 @@ def render_final_brief_from_selected_events(selected_events: List[Dict[str, Any]
 # =========================
 # 飞书 / 历史
 # =========================
+def get_feishu_tenant_token() -> str:
+    if not FEISHU_APP_ID or not FEISHU_APP_SECRET:
+        log("未配置 FEISHU_APP_ID / FEISHU_APP_SECRET，跳过飞书表格写入")
+        return ""
+
+    url = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+    payload = {
+        "app_id": FEISHU_APP_ID,
+        "app_secret": FEISHU_APP_SECRET
+    }
+
+    try:
+        resp = requests.post(url, json=payload, timeout=10)
+        data = resp.json()
+        if data.get("code") == 0:
+            return data.get("tenant_access_token", "")
+        log(f"获取 tenant_access_token 失败: {data}")
+        return ""
+    except Exception as e:
+        log(f"获取 tenant_access_token 异常: {e}")
+        return ""
+
+
+def make_news_unique_id(item: Dict[str, Any]) -> str:
+    raw = f"{item.get('title', '')}|{item.get('link', '')}"
+    return re.sub(r"[^a-f0-9]", "", __import__("hashlib").md5(raw.encode("utf-8")).hexdigest())
+
+
+def normalize_news_record_for_bitable(item: Dict[str, Any], status: str) -> Dict[str, Any]:
+    pub_time = item.get("event_time") or item.get("time")
+    if isinstance(pub_time, datetime):
+        news_date = pub_time.strftime("%Y-%m-%d %H:%M")
+    else:
+        news_date = str(pub_time or "")
+
+    return {
+        "采集日期": now_local().strftime("%Y-%m-%d"),
+        "新闻日期": news_date,
+        "标题": item.get("title", ""),
+        "链接": get_article_link_for_display(item),
+        "来源": item.get("source", ""),
+        "主体": item.get("entity", detect_entity(item)),
+        "地区": item.get("geo", detect_geo(item)),
+        "赛道": item.get("lane", detect_lane(item)),
+        "动作标签": item.get("action_tag", extract_action_tag(item)),
+        "重要性分": item.get("importance_score", 0),
+        "时效性分": item.get("freshness_score", 0),
+        "总分": item.get("score", 0),
+        "状态": status,
+        "拒绝原因": item.get("reject_reason", ""),
+        "摘要": str(item.get("summary", ""))[:1000],
+        "唯一ID": make_news_unique_id(item),
+    }
+
+
+def write_records_to_feishu_bitable(records: List[Dict[str, Any]]):
+    if not records:
+        log("无记录需要写入飞书表格")
+        return
+
+    if not FEISHU_BITABLE_APP_TOKEN or not FEISHU_BITABLE_TABLE_ID:
+        log("未配置 FEISHU_BITABLE_APP_TOKEN / FEISHU_BITABLE_TABLE_ID，跳过飞书表格写入")
+        return
+
+    token = get_feishu_tenant_token()
+    if not token:
+        return
+
+    url = (
+        f"https://open.feishu.cn/open-apis/bitable/v1/apps/"
+        f"{FEISHU_BITABLE_APP_TOKEN}/tables/{FEISHU_BITABLE_TABLE_ID}/records/batch_create"
+    )
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+
+    # 飞书批量新增记录有单次条数上限；这里每批 100 条，比较稳。
+    batch_size = 100
+    success_count = 0
+
+    for i in range(0, len(records), batch_size):
+        batch = records[i:i + batch_size]
+        payload = {
+            "records": [
+                {"fields": r}
+                for r in batch
+            ]
+        }
+
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=20)
+            data = resp.json()
+            if data.get("code") == 0:
+                success_count += len(batch)
+            else:
+                log(f"飞书表格写入失败: {data}")
+        except Exception as e:
+            log(f"飞书表格写入异常: {e}")
+
+    log(f"飞书表格写入完成：{success_count}/{len(records)} 条")
+
+def write_news_monitor_to_bitable(
+    raw_monitor_items: List[Dict[str, Any]],
+    selected_news: List[Dict[str, Any]],
+    candidates_pool: List[Dict[str, Any]],
+    rejected_articles: List[Dict[str, Any]]
+):
+    records = []
+
+    # 1. 原始动态监测：你最想长期追踪的池子
+    for item in raw_monitor_items:
+        records.append(normalize_news_record_for_bitable(item, "原始动态监测"))
+
+    # 2. 最终入选：真正进入简报
+    selected_links = {x.get("link", "") for x in selected_news}
+    for item in selected_news:
+        records.append(normalize_news_record_for_bitable(item, "最终入选"))
+
+    # 3. 候选池：通过硬筛但没最终入选
+    for item in candidates_pool:
+        if item.get("link", "") not in selected_links:
+            records.append(normalize_news_record_for_bitable(item, "候选未入选"))
+
+    # 4. 被拒绝：可用于复盘规则
+    for item in rejected_articles:
+        records.append(normalize_news_record_for_bitable(item, "已过滤"))
+
+    # 简单去重，防止同一条以 raw/candidate 重复写太多
+    seen = set()
+    deduped = []
+    for r in records:
+        key = r.get("唯一ID")
+        status = r.get("状态")
+        # 同一新闻允许在“原始动态监测/最终入选”出现一次，但同状态不重复
+        pair_key = f"{key}|{status}"
+        if pair_key in seen:
+            continue
+        seen.add(pair_key)
+        deduped.append(r)
+
+    write_records_to_feishu_bitable(deduped)
+
+
 def send_to_feishu(content: str) -> bool:
     if not FEISHU_WEBHOOK:
         log("未设置飞书Webhook，跳过推送")
@@ -1937,6 +2088,12 @@ def main():
     save_text(RAW_MONITOR_FILE, raw_monitor_output)
 
     if args.mode == "raw_monitor":
+        write_news_monitor_to_bitable(
+            raw_monitor_items=raw_monitor_items,
+            selected_news=[],
+            candidates_pool=[],
+            rejected_articles=[]
+        )
         print("\n" + "=" * 60)
         print(raw_monitor_output)
         print("=" * 60 + "\n")
@@ -2036,6 +2193,13 @@ def main():
         rejected_articles=rejected_articles
     )
     log(f"新闻池 Excel 已导出: {excel_path}")
+
+    write_news_monitor_to_bitable(
+    raw_monitor_items=raw_monitor_items,
+    selected_news=selected_news,
+    candidates_pool=candidates_pool,
+    rejected_articles=rejected_articles
+    )
 
     if args.mode == "both":
         print("\n" + "=" * 60)
