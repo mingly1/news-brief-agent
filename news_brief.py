@@ -1863,6 +1863,12 @@ def normalize_news_record_for_bitable(item: Dict[str, Any], status: str) -> Dict
 
 
 def write_records_to_feishu_bitable(records: List[Dict[str, Any]]):
+    log(f"准备写入飞书表格 records={len(records)}")
+    log(f"FEISHU_APP_ID exists: {bool(FEISHU_APP_ID)}")
+    log(f"FEISHU_APP_SECRET exists: {bool(FEISHU_APP_SECRET)}")
+    log(f"FEISHU_BITABLE_APP_TOKEN exists: {bool(FEISHU_BITABLE_APP_TOKEN)}")
+    log(f"FEISHU_BITABLE_TABLE_ID exists: {bool(FEISHU_BITABLE_TABLE_ID)}")
+    
     if not records:
         log("无记录需要写入飞书表格")
         return
